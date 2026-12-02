@@ -94,37 +94,45 @@ scene.add(motd);
 box(3.4, 2.0, 0.06, 0x5d4037, 0, 2.1, -ROOM.d / 2 + 0.08);
 
 // ---------- Station 3: Map voting (right wall) ----------
-const maps = ['Forest', 'Cave', 'City'];
+// Five maps exist, but only 3 are offered each round.
+const ALL_MAPS = ['Forest', 'Caves', 'Monk.co', 'Canyon', 'Beach'];
+const MAPS_PER_ROUND = 3;
+const ROUND_SECONDS = 60; // placeholder timer; the server will drive rounds later
+
 const voteGroup = new THREE.Group();
 voteGroup.position.set(ROOM.w / 2 - 0.2, 0, 0);
 voteGroup.rotation.y = -Math.PI / 2;
 scene.add(voteGroup);
-const votes = { Forest: 0, Cave: 0, City: 0 };
-const voteButtons = [];
-const voteTexts = {};
 
-function drawVote(name) {
-  const c = voteTexts[name].canvas, g = c.getContext('2d');
-  g.fillStyle = '#1a2330'; g.fillRect(0, 0, c.width, c.height);
+let offered = [];          // the 3 maps for this round
+let votes = {};            // map name -> vote count
+let roundEndsAt = 0;
+const voteButtons = [];
+const voteSlots = [];      // one canvas/texture per button slot
+
+function drawSlot(i) {
+  const { canvas, tex } = voteSlots[i];
+  const name = offered[i];
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#1a2330'; g.fillRect(0, 0, canvas.width, canvas.height);
   g.fillStyle = '#ffffff'; g.textAlign = 'center';
-  g.font = 'bold 120px sans-serif'; g.fillText(name, c.width / 2, 200);
+  g.font = `bold ${name.length > 6 ? 90 : 120}px sans-serif`;
+  g.fillText(name, canvas.width / 2, 200);
   g.font = 'bold 180px sans-serif'; g.fillStyle = '#9fe8c0';
-  g.fillText(String(votes[name]), c.width / 2, 420);
-  voteTexts[name].tex.needsUpdate = true;
+  g.fillText(String(votes[name]), canvas.width / 2, 420);
+  tex.needsUpdate = true;
 }
 
-maps.forEach((name, i) => {
-  const x = (i - 1) * 1.3;
+for (let i = 0; i < MAPS_PER_ROUND; i++) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 512;
   const tex = new THREE.CanvasTexture(c);
-  voteTexts[name] = { canvas: c, tex };
+  voteSlots.push({ canvas: c, tex });
   const btn = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 0.12), new THREE.MeshBasicMaterial({ map: tex }));
-  btn.position.set(x, 1.5, 0);
-  btn.userData.map = name;
+  btn.position.set((i - 1) * 1.3, 1.5, 0);
+  btn.userData.slot = i;
   voteGroup.add(btn);
   voteButtons.push(btn);
-  drawVote(name);
-});
+}
 const voteTitle = textPanel([['VOTE FOR A MAP', 90, 110]], 2.4, 0.3, '#0b0f14');
 voteTitle.position.set(0, 2.5, 0);
 voteGroup.add(voteTitle);
@@ -132,14 +140,30 @@ const winnerBoard = textPanel([['Leading: none yet', 60, 90]], 2.4, 0.2, '#0b0f1
 winnerBoard.position.set(0, 0.6, 0);
 voteGroup.add(winnerBoard);
 
-function updateWinner() {
+function updateWinner(secondsLeft = 0) {
   const best = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
   const g = winnerBoard.material.map.image.getContext('2d');
   g.fillStyle = '#0b0f14'; g.fillRect(0, 0, 1024, 85);
-  g.fillStyle = '#ffe082'; g.textAlign = 'center'; g.font = 'bold 60px sans-serif';
-  g.fillText(best[1] > 0 ? `Leading: ${best[0]} (${best[1]})` : 'Leading: none yet', 512, 65);
+  g.fillStyle = '#ffe082'; g.textAlign = 'center'; g.font = 'bold 48px sans-serif';
+  const lead = best[1] > 0 ? `Leading: ${best[0]} (${best[1]})` : 'Leading: none yet';
+  g.fillText(`${lead}  |  next round ${secondsLeft}s`, 512, 62);
   winnerBoard.material.map.needsUpdate = true;
 }
+
+// Pick 3 random maps out of the 5 and reset the votes.
+function startNewRound(now) {
+  const pool = [...ALL_MAPS];
+  offered = [];
+  for (let i = 0; i < MAPS_PER_ROUND; i++) {
+    offered.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  }
+  votes = Object.fromEntries(offered.map((m) => [m, 0]));
+  roundEndsAt = now + ROUND_SECONDS * 1000;
+  for (let i = 0; i < MAPS_PER_ROUND; i++) drawSlot(i);
+  updateWinner(ROUND_SECONDS);
+}
+startNewRound(performance.now());
+let lastShownSecond = -1;
 
 // ---------- Controllers ("gorilla hands") ----------
 const hands = [];
@@ -162,6 +186,12 @@ const raycaster = new THREE.Raycaster();
 const BOUND_X = ROOM.w / 2 - 0.5, BOUND_Z = ROOM.d / 2 - 0.5;
 
 renderer.setAnimationLoop((time) => {
+  // Round timer: when it runs out, a new set of 3 maps is offered.
+  const now = performance.now();
+  if (now >= roundEndsAt) { startNewRound(now); lastShownSecond = -1; }
+  const secondsLeft = Math.ceil((roundEndsAt - now) / 1000);
+  if (secondsLeft !== lastShownSecond) { lastShownSecond = secondsLeft; updateWinner(secondsLeft); }
+
   // Gorilla-Tag-style push: hold grip and pull your hand to move the world.
   // (Placeholder for real arm-swing locomotion. Replace later.)
   for (const h of hands) {
@@ -179,9 +209,10 @@ renderer.setAnimationLoop((time) => {
       raycaster.set(origin, dir);
       const hit = raycaster.intersectObjects(voteButtons)[0];
       if (hit && hit.distance < 5) {
-        votes[hit.object.userData.map]++;
-        drawVote(hit.object.userData.map);
-        updateWinner();
+        const slot = hit.object.userData.slot;
+        votes[offered[slot]]++;
+        drawSlot(slot);
+        lastShownSecond = -1; // force the board to refresh
         h.cool = time + 400;
       }
     }
