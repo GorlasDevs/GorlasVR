@@ -5,9 +5,9 @@ A VR tag game in the style of Gorilla Tag, built with WebXR and three.js. It run
 ## Current state
 - Laboratory lobby with three stations:
   - **Computer** (left wall): placeholder screen for room codes and settings
-  - **Message of the Day board** (back wall): static text for now
+  - **Message of the Day board** (back wall): edit `motd.txt` (first line is the date, the rest is the message)
   - **Map voting** (right wall): 3 of the 5 maps (Forest, Caves, Monk.co, Canyon, Beach) are offered each round; point and pull the trigger to vote
-- Placeholder movement: hold grip and pull your hand to push yourself around
+- Movement: left stick walks, right stick snap-turns, grip-and-pull pushes you around (placeholder for arm-swing). On a computer: WASD + drag to look, click to vote
 
 ## Run it
 1. Push this folder to your GitHub repo.
