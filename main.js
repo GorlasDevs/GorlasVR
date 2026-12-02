@@ -23,7 +23,6 @@ rig.add(camera);
 scene.add(rig);
 
 const ROOM = { w: 12, d: 12, h: 4 };
-const LIMIT = 5.3;                        // how far the rig may wander from center
 
 // ---------- Helpers ----------
 const at = (m, x, y, z) => { m.position.set(x, y, z); return m; }; // (three.js position is read-only, so set it, don't assign it)
@@ -288,33 +287,120 @@ const dustGeo = new THREE.BufferGeometry(); dustGeo.setAttribute('position', new
 scene.add(new THREE.Points(dustGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.02, transparent: true, opacity: 0.45 })));
 
 // ---------- Hands, lasers ----------
+const HAND_RADIUS = 0.07;
 const hands = [];
 const dot = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffffff })); dot.visible = false; scene.add(dot);
 for (let i = 0; i < 2; i++) {
-  const ctrl = renderer.xr.getController(i);
-  ctrl.add(new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 16), std(0x3a2d24, { roughness: 1 })));
+  const ctrl = renderer.xr.getController(i);       // pointing ray (used for the voting laser)
+  const grip = renderer.xr.getControllerGrip(i);   // where your palm really is (used for locomotion)
+  rig.add(ctrl); rig.add(grip);
   const laser = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0x44ffaa, transparent: true, opacity: 0.7 }));
   laser.scale.z = 1.5; ctrl.add(laser);
-  rig.add(ctrl);
-  const h = { ctrl, laser, src: null, last: new THREE.Vector3(), gripWas: false, trigWas: false, snapReady: true };
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(HAND_RADIUS, 16, 16), std(0x3a2d24, { roughness: 1 }));
+  mesh.visible = false; rig.add(mesh);             // the visible "gorilla hand" (follows the virtual hand)
+  const h = { ctrl, grip, laser, mesh, src: null, last: new THREE.Vector3(), hasLast: false, touching: false, wasTouching: false, trigWas: false, snapReady: true };
   ctrl.addEventListener('connected', (e) => { h.src = e.data; });
   ctrl.addEventListener('disconnected', () => { h.src = null; });
   hands.push(h);
 }
 function pulse(h, strength = 0.6, ms = 80) { try { h.src?.gamepad?.hapticActuators?.[0]?.pulse(strength, ms); } catch (e) {} }
 
+// ---------- Locomotion tuning (change these to adjust the feel) ----------
+const STICK_WALK = true;   // left-stick walking, handy while testing. Set false for pure arm-swing movement.
+const ARM_SCALE = 1.5;     // your virtual arms are this many times longer than your real ones, so you can reach the floor
+const GRAVITY = 9.8;       // m/s^2 while no hand is touching anything
+const MAX_SPEED = 8;       // m/s cap so you can't fling yourself through the map
+const GROUND_FRICTION = 8; // slows you down when you slide along the floor with no hands touching
+
+// ---------- Collision world (the room + solid props) ----------
+const COLLIDERS = [];
+const addCollider = (x0, y0, z0, x1, y1, z1) => COLLIDERS.push(new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)));
+addCollider(-5.15, 0, -5.85, -2.45, 0.96, -4.95);   // left bench
+addCollider(2.45, 0, -5.85, 5.15, 0.96, -4.95);     // right bench
+addCollider(-5.78, 0, -1.0, -4.92, 0.84, 1.0);      // computer desk
+addCollider(-5.75, 0, -4.35, -4.25, 2.8, -2.85);    // tank A
+addCollider(4.25, 0, -4.35, 5.75, 2.8, -2.85);      // tank B
+const WALL = ROOM.w / 2 - 0.1;                       // inside face of the walls
+
+const _cp = new THREE.Vector3();
+// Tests a sphere against the room and props. If it overlaps, `out` becomes the push that moves it clear; returns true.
+function collide(c, r, out) {
+  out.set(0, 0, 0); let hit = false;
+  const lo = -WALL + r, hi = WALL - r;
+  if (c.y < r) { out.y += r - c.y; hit = true; } else if (c.y > ROOM.h - r) { out.y += ROOM.h - r - c.y; hit = true; }
+  if (c.x < lo) { out.x += lo - c.x; hit = true; } else if (c.x > hi) { out.x += hi - c.x; hit = true; }
+  if (c.z < lo) { out.z += lo - c.z; hit = true; } else if (c.z > hi) { out.z += hi - c.z; hit = true; }
+  for (const b of COLLIDERS) {
+    b.clampPoint(c, _cp);
+    const dx = c.x - _cp.x, dy = c.y - _cp.y, dz = c.z - _cp.z, d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 >= r * r) continue;
+    hit = true;
+    if (d2 > 1e-8) { const d = Math.sqrt(d2), k = (r - d) / d; out.x += dx * k; out.y += dy * k; out.z += dz * k; }
+    else { // sphere center is inside the box: leave through the nearest face
+      const f = [[c.x - b.min.x, -1, 0, 0], [b.max.x - c.x, 1, 0, 0], [c.y - b.min.y, 0, -1, 0], [b.max.y - c.y, 0, 1, 0], [c.z - b.min.z, 0, 0, -1], [b.max.z - c.z, 0, 0, 1]].sort((p, q) => p[0] - q[0])[0];
+      out.x += f[1] * (f[0] + r); out.y += f[2] * (f[0] + r); out.z += f[3] * (f[0] + r);
+    }
+  }
+  return hit;
+}
+
 // ---------- Movement ----------
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _fwd = new THREE.Vector3(), _right = new THREE.Vector3();
+const vel = new THREE.Vector3();
+const _virt = new THREE.Vector3(), _hw = new THREE.Vector3(), _hd = new THREE.Vector3(), _push = new THREE.Vector3(), _nrm = new THREE.Vector3(), _acc = new THREE.Vector3(), _v2 = new THREE.Vector3();
+
 function turnRig(angle) { // turn around the player's head, not the rig origin
   camera.getWorldPosition(_a); _b.copy(_a);
   rig.rotation.y += angle; rig.updateMatrixWorld(true);
   camera.getWorldPosition(_a); rig.position.add(_b.sub(_a));
 }
-function clampRig() {
-  rig.position.x = THREE.MathUtils.clamp(rig.position.x, -LIMIT, LIMIT);
-  rig.position.z = THREE.MathUtils.clamp(rig.position.z, -LIMIT, LIMIT);
-}
 function headForward() { camera.getWorldDirection(_fwd); _fwd.y = 0; _fwd.normalize(); _right.set(-_fwd.z, 0, _fwd.x); }
+
+// Gorilla-Tag-style locomotion:
+// a hand touching a surface "grabs" it, so moving the hand one way moves your body the other way.
+// When no hand touches anything you keep your momentum and fall with gravity.
+function locomotion(dt) {
+  _acc.set(0, 0, 0); let touching = 0;
+  for (const h of hands) {
+    h.touching = false;
+    if (!h.grip.visible) { h.hasLast = false; h.mesh.visible = false; continue; }
+    // virtual hand = your hand's offset from your head, scaled up (rig-local space)
+    _virt.copy(h.grip.position).sub(camera.position).multiplyScalar(ARM_SCALE).add(camera.position);
+    h.mesh.visible = true; h.mesh.position.copy(_virt);
+    if (!h.hasLast) { h.last.copy(_virt); h.hasLast = true; }
+    _hd.copy(_virt).sub(h.last).applyQuaternion(rig.quaternion); // how far the hand moved relative to your body, in world axes
+    h.last.copy(_virt);
+    _hw.copy(_virt).applyQuaternion(rig.quaternion).add(rig.position); // hand position in the world
+    if (collide(_hw, HAND_RADIUS, _push)) {
+      h.touching = true; touching++;
+      _nrm.copy(_push).normalize();
+      // sliding along the surface drags your body the opposite way; pressing into it pushes you out of it
+      _v2.copy(_hd).addScaledVector(_nrm, -_hd.dot(_nrm)).negate().add(_push);
+      _acc.add(_v2);
+    }
+    h.mesh.material.color.setHex(h.touching ? 0x44ffaa : 0x3a2d24);
+    if (h.touching && !h.wasTouching) pulse(h, 0.25, 30);
+    h.wasTouching = h.touching;
+  }
+  if (touching) {
+    _acc.divideScalar(touching);
+    rig.position.add(_acc);
+    _v2.copy(_acc).divideScalar(Math.max(dt, 0.001));
+    vel.lerp(_v2, 1 - Math.exp(-dt * 40)); // smoothed, so letting go flings you the way you were pushing
+  } else {
+    vel.y -= GRAVITY * dt;
+    if (rig.position.y <= 0.001) { const f = Math.exp(-GROUND_FRICTION * dt); vel.x *= f; vel.z *= f; }
+    rig.position.addScaledVector(vel, dt);
+  }
+  if (vel.length() > MAX_SPEED) vel.setLength(MAX_SPEED);
+  if (rig.position.y < 0) { rig.position.y = 0; if (vel.y < 0) vel.y = 0; }
+  // keep your head out of walls and props
+  _hw.copy(camera.position).applyQuaternion(rig.quaternion).add(rig.position);
+  if (collide(_hw, 0.15, _push)) {
+    rig.position.add(_push); _nrm.copy(_push).normalize();
+    const vn = vel.dot(_nrm); if (vn < 0) vel.addScaledVector(_nrm, -vn);
+  }
+}
 
 // ---------- Desktop preview (Chromebook, no headset) ----------
 const keys = {}; let yaw = 0, pitch = 0, dragging = false;
@@ -356,10 +442,10 @@ renderer.setAnimationLoop((time) => {
     let anyHover = -1;
     for (const h of hands) {
       const gp = h.src?.gamepad;
-      // Thumbsticks: left = walk, right = snap turn
+      // Thumbsticks: left = walk (optional), right = snap turn
       if (gp && gp.axes.length >= 4) {
         const ax = gp.axes[2], ay = gp.axes[3];
-        if (h.src.handedness === 'left' && Math.hypot(ax, ay) > 0.15) {
+        if (STICK_WALK && h.src.handedness === 'left' && Math.hypot(ax, ay) > 0.15) {
           headForward();
           rig.position.addScaledVector(_fwd, -ay * 2.5 * dt).addScaledVector(_right, ax * 2.5 * dt);
         }
@@ -368,15 +454,6 @@ renderer.setAnimationLoop((time) => {
           if (Math.abs(ax) < 0.3) h.snapReady = true;
         }
       }
-      // Grip: pull your hand to push yourself (placeholder for arm-swing)
-      const grip = !!gp?.buttons[1]?.pressed;
-      if (grip) {
-        if (!h.gripWas) h.last.copy(h.ctrl.position);
-        _d.copy(h.ctrl.position).sub(h.last); _d.y = 0; _d.applyQuaternion(rig.quaternion);
-        rig.position.sub(_d);
-      }
-      h.gripWas = grip; h.last.copy(h.ctrl.position);
-
       // Laser + trigger voting
       h.ctrl.getWorldPosition(_pos); h.ctrl.getWorldQuaternion(_q);
       _dir.set(0, 0, -1).applyQuaternion(_q); ray.set(_pos, _dir);
@@ -389,6 +466,7 @@ renderer.setAnimationLoop((time) => {
     }
     if (anyHover < 0) dot.visible = false;
     setHover(anyHover);
+    locomotion(dt);
   } else {
     // desktop preview: WASD + drag to look
     rig.rotation.y = yaw; camera.rotation.x = pitch;
@@ -397,7 +475,7 @@ renderer.setAnimationLoop((time) => {
     const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
     rig.position.addScaledVector(_fwd, f * 2.5 * dt).addScaledVector(_right, s * 2.5 * dt);
   }
-  clampRig();
+  if (!renderer.xr.isPresenting) { rig.position.x = THREE.MathUtils.clamp(rig.position.x, -5.3, 5.3); rig.position.z = THREE.MathUtils.clamp(rig.position.z, -5.3, 5.3); }
   renderer.render(scene, camera);
 });
 
