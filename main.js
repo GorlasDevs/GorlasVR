@@ -26,6 +26,7 @@ const ROOM = { w: 12, d: 12, h: 4 };
 const LIMIT = 5.3;                        // how far the rig may wander from center
 
 // ---------- Helpers ----------
+const at = (m, x, y, z) => { m.position.set(x, y, z); return m; }; // (three.js position is read-only, so set it, don't assign it)
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0.1, ...o });
 function box(w, h, d, mat, x, y, z, parent = scene) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -132,8 +133,8 @@ for (const x of [-3.8, 3.8]) {
 function makeTank(x, z) {
   const tank = new THREE.Group(); tank.position.set(x, 0, z); scene.add(tank);
   const metal = std(0x263238, { metalness: 0.6, roughness: 0.4 });
-  tank.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.8, 0.25, 24), metal), { position: new THREE.Vector3(0, 0.125, 0) }));
-  tank.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.2, 24), metal), { position: new THREE.Vector3(0, 2.7, 0) }));
+  tank.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.8, 0.25, 24), metal), 0, 0.125, 0));
+  tank.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.2, 24), metal), 0, 2.7, 0));
   const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 2.4, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0xbfffee, transparent: true, opacity: 0.18, roughness: 0.05, side: THREE.DoubleSide }));
   glass.position.y = 1.45; tank.add(glass);
   return tank;
@@ -168,7 +169,7 @@ tankA.add(bubbles);
 
 // ---------- Center hologram pad ----------
 const pad = new THREE.Group(); pad.position.set(0, 0, -1); scene.add(pad);
-pad.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.05, 0.08, 40), std(0x1b262d, { metalness: 0.5 })), { position: new THREE.Vector3(0, 0.04, 0) }));
+pad.add(at(new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.05, 0.08, 40), std(0x1b262d, { metalness: 0.5 })), 0, 0.04, 0));
 const ring = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.02, 8, 48), new THREE.MeshBasicMaterial({ color: 0x44ffaa }));
 ring.rotation.x = Math.PI / 2; ring.position.y = 0.1; pad.add(ring);
 const holo = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 1), new THREE.MeshBasicMaterial({ color: 0x44ffaa, wireframe: true, transparent: true, opacity: 0.8 }));
