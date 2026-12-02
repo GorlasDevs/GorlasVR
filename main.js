@@ -15,7 +15,7 @@ document.body.appendChild(VRButton.createButton(renderer));
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0a0e13);
-const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 60);
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 40);
 camera.position.set(0, 1.6, 0);
 const rig = new THREE.Group();           // move/turn this, not the camera
 rig.position.set(0, 0, 3.5);
@@ -109,7 +109,7 @@ const sign = makePanel(4.4, 0.7, 1024, (g, w, h) => {
   g.fillStyle = '#44ffaa'; g.textAlign = 'center'; g.font = 'bold 110px sans-serif';
   g.fillText('GORLAS LABORATORY', w / 2, h / 2 + 38);
 });
-sign.mesh.position.set(0, 3.45, -ROOM.d / 2 + 0.11); scene.add(sign.mesh);
+sign.mesh.position.set(0, 3.45, -ROOM.d / 2 + 0.13); scene.add(sign.mesh);
 
 const exitDoor = new THREE.Group(); exitDoor.position.set(0, 0, ROOM.d / 2 - 0.11); exitDoor.rotation.y = Math.PI; scene.add(exitDoor);
 box(1.6, 2.4, 0.08, std(0x37474f), 0, 1.2, 0, exitDoor);
@@ -193,7 +193,7 @@ const screen = makePanel(1.1, 0.65, 1024, (g, w, h) => {
   if (cursorOn) g.fillRect(40, 90 + termLines.length * 85 - 45, 30, 52);
   g.fillStyle = 'rgba(0,0,0,0.18)'; for (let y = 0; y < h; y += 6) g.fillRect(0, y, w, 2);
 });
-screen.mesh.position.set(0, 1.45, -0.085); computer.add(screen.mesh); // faces +z, the room side
+screen.mesh.position.set(0, 1.45, -0.07); computer.add(screen.mesh); // faces +z, the room side
 const chair = new THREE.Group(); chair.position.set(0, 0, 0.9); computer.add(chair);
 box(0.5, 0.08, 0.5, std(0x37474f), 0, 0.5, 0, chair);
 box(0.5, 0.5, 0.07, std(0x37474f), 0, 0.8, 0.25, chair);
@@ -212,7 +212,7 @@ const motd = makePanel(3.2, 1.8, 1024, (g, w, h) => {
   wrapText(g, motdText, 70, 215, w - 140, 62);
   if (motdDate) { g.fillStyle = '#a5946a'; g.font = '30px sans-serif'; g.textAlign = 'right'; g.fillText(motdDate, w - 50, h - 30); }
 });
-motd.mesh.position.set(0, 2.05, -ROOM.d / 2 + 0.115); scene.add(motd.mesh);
+motd.mesh.position.set(0, 2.05, -ROOM.d / 2 + 0.13); scene.add(motd.mesh);
 box(3.4, 2.0, 0.05, std(0x5d4037), 0, 2.05, -ROOM.d / 2 + 0.09);
 // Edit motd.txt in the repo to change this without touching the code.
 // First line = date/label, the rest = the message.
@@ -307,7 +307,7 @@ function pulse(h, strength = 0.6, ms = 80) { try { h.src?.gamepad?.hapticActuato
 
 // ---------- Locomotion tuning (change these to adjust the feel) ----------
 const STICK_WALK = true;   // left-stick walking, handy while testing. Set false for pure arm-swing movement.
-const ARM_SCALE = 1.5;     // your virtual arms are this many times longer than your real ones, so you can reach the floor
+const ARM_SCALE = 2.0;     // your virtual arms are this many times longer than your real ones, so you can reach the floor
 const GRAVITY = 9.8;       // m/s^2 while no hand is touching anything
 const MAX_SPEED = 8;       // m/s cap so you can't fling yourself through the map
 const GROUND_FRICTION = 8; // slows you down when you slide along the floor with no hands touching
