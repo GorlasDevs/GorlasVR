@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
-// ---------- Basic setup ----------
+// Basic setup
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -22,13 +22,13 @@ rig.position.set(0, 0, 3);
 rig.add(camera);
 scene.add(rig);
 
-// ---------- Lights ----------
+// Lights
 scene.add(new THREE.HemisphereLight(0xdfffee, 0x223344, 1.0));
 const lamp = new THREE.PointLight(0x9fe8c0, 25, 14);
 lamp.position.set(0, 3.2, 0);
 scene.add(lamp);
 
-// ---------- Lab room ----------
+// Lab room
 const ROOM = { w: 12, d: 12, h: 4 };
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, ...o });
 
@@ -70,7 +70,7 @@ function textPanel(lines, w, h, bg = '#10202a', fg = '#9fe8c0') {
   return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex }));
 }
 
-// ---------- Station 1: Computer (left wall) ----------
+// Station 1: Computer (left wall)
 const computer = new THREE.Group();
 computer.position.set(-5.4, 0, 0);
 computer.rotation.y = Math.PI / 2;
@@ -87,7 +87,7 @@ scene.add(computer);
 
 // ---------- Station 2: Message of the Day board (back wall) ----------
 const motd = textPanel(
-  [['MESSAGE OF THE DAY', 80, 130], ['Welcome to Gorlas!', 70, 300], ['Tag your friends. Do not get tagged.', 44, 400]],
+  [['MESSAGE OF THE DAY', 80, 130], ['Welcome To Alpha Testing For Gorlas', 70, 300], ['play tag. have fun.', 44, 400]],
   3.2, 1.8, '#1b2a1b', '#ffe082');
 motd.position.set(0, 2.1, -ROOM.d / 2 + 0.11);
 scene.add(motd);
@@ -97,7 +97,7 @@ box(3.4, 2.0, 0.06, 0x5d4037, 0, 2.1, -ROOM.d / 2 + 0.08);
 // Five maps exist, but only 3 are offered each round.
 const ALL_MAPS = ['Forest', 'Caves', 'Monk.co', 'Canyon', 'Beach'];
 const MAPS_PER_ROUND = 3;
-const ROUND_SECONDS = 60; // placeholder timer; the server will drive rounds later
+const ROUND_SECONDS = 30; // placeholder timer; the server will drive rounds later
 
 const voteGroup = new THREE.Group();
 voteGroup.position.set(ROOM.w / 2 - 0.2, 0, 0);
