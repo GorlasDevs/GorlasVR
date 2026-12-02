@@ -1,229 +1,405 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
-// Basic setup
+// =====================================================================
+// Gorlas lobby: laboratory room with computer, message of the day, map voting
+// =====================================================================
+
+// ---------- Renderer / scene / rig ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
 document.body.appendChild(renderer.domElement);
 document.body.appendChild(VRButton.createButton(renderer));
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b0f14);
-scene.fog = new THREE.Fog(0x0b0f14, 8, 25);
-
-const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 50);
+scene.background = new THREE.Color(0x0a0e13);
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 60);
 camera.position.set(0, 1.6, 0);
-
-// The "rig" is what we move around; camera and hands are children of it.
-const rig = new THREE.Group();
-rig.position.set(0, 0, 3);
+const rig = new THREE.Group();           // move/turn this, not the camera
+rig.position.set(0, 0, 3.5);
 rig.add(camera);
 scene.add(rig);
 
-// Lights
-scene.add(new THREE.HemisphereLight(0xdfffee, 0x223344, 1.0));
-const lamp = new THREE.PointLight(0x9fe8c0, 25, 14);
-lamp.position.set(0, 3.2, 0);
-scene.add(lamp);
-
-// Lab room
 const ROOM = { w: 12, d: 12, h: 4 };
-const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, ...o });
+const LIMIT = 5.3;                        // how far the rig may wander from center
 
-function box(w, h, d, color, x, y, z, parent = scene) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
-  m.position.set(x, y, z);
-  parent.add(m);
-  return m;
+// ---------- Helpers ----------
+const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0.1, ...o });
+function box(w, h, d, mat, x, y, z, parent = scene) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z); parent.add(m); return m;
 }
-
-// Floor, ceiling, walls (walls are drawn from the inside)
-const floor = box(ROOM.w, 0.1, ROOM.d, 0xcfd8dc, 0, -0.05, 0);
-box(ROOM.w, 0.1, ROOM.d, 0xeceff1, 0, ROOM.h, 0);
-const wallColor = 0xb0bec5;
-box(ROOM.w, ROOM.h, 0.2, wallColor, 0, ROOM.h / 2, -ROOM.d / 2);
-box(ROOM.w, ROOM.h, 0.2, wallColor, 0, ROOM.h / 2, ROOM.d / 2);
-box(0.2, ROOM.h, ROOM.d, wallColor, -ROOM.w / 2, ROOM.h / 2, 0);
-box(0.2, ROOM.h, ROOM.d, wallColor, ROOM.w / 2, ROOM.h / 2, 0);
-
-// A few lab-looking props (benches with beakers)
-for (const x of [-4, 4]) {
-  box(2.5, 0.9, 0.9, 0x78909c, x, 0.45, -4.5);
-  box(0.15, 0.3, 0.15, 0x66ffcc, x - 0.6, 1.05, -4.5);
-  box(0.15, 0.4, 0.15, 0xff6688, x + 0.2, 1.1, -4.5);
+function canvasTexture(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
-
-// Canvas-text helper for boards/screens
-function textPanel(lines, w, h, bg = '#10202a', fg = '#9fe8c0') {
-  const c = document.createElement('canvas');
-  c.width = 1024; c.height = Math.round(1024 * h / w);
+// A flat screen/board you can redraw at any time.
+function makePanel(wM, hM, pxW, draw) {
+  const pxH = Math.round(pxW * hM / wM);
+  const c = document.createElement('canvas'); c.width = pxW; c.height = pxH;
   const g = c.getContext('2d');
-  g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = fg; g.textAlign = 'center';
-  lines.forEach(([text, size, y]) => {
-    g.font = `bold ${size}px sans-serif`;
-    g.fillText(text, c.width / 2, y);
-  });
   const tex = new THREE.CanvasTexture(c);
-  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex }));
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(wM, hM), new THREE.MeshBasicMaterial({ map: tex }));
+  const p = { mesh, redraw() { draw(g, pxW, pxH); tex.needsUpdate = true; } };
+  p.redraw(); return p;
+}
+function wrapText(g, text, x, y, maxW, lineH) {
+  for (const para of text.split('\n')) {
+    let line = '';
+    for (const word of para.split(' ')) {
+      const t = line ? line + ' ' + word : word;
+      if (g.measureText(t).width > maxW && line) { g.fillText(line, x, y); y += lineH; line = word; } else line = t;
+    }
+    g.fillText(line, x, y); y += lineH;
+  }
+  return y;
 }
 
-// Station 1: Computer (left wall)
-const computer = new THREE.Group();
-computer.position.set(-5.4, 0, 0);
-computer.rotation.y = Math.PI / 2;
-box(1.8, 0.8, 0.8, 0x546e7a, 0, 0.4, 0, computer);          // desk
-box(1.0, 0.65, 0.08, 0x263238, 0, 1.25, -0.1, computer);     // monitor
-const screen = textPanel([['GORLAS', 90, 130], ['COMPUTER', 60, 230], ['(room codes & settings soon)', 40, 330]], 0.9, 0.55);
-screen.position.set(0, 1.25, -0.055);
-screen.rotation.y = Math.PI;
-computer.add(screen);
-const computerLabel = textPanel([['COMPUTER', 90, 110]], 1.2, 0.2, '#0b0f14');
-computerLabel.position.set(0, 2.0, 0);
-computer.add(computerLabel);
-scene.add(computer);
+// ---------- Lighting ----------
+scene.add(new THREE.HemisphereLight(0xe8fff4, 0x2a3a4a, 0.9));
+for (const x of [-3, 3]) {
+  const l = new THREE.PointLight(0xdfffee, 14, 12); l.position.set(x, 3.4, 0); scene.add(l);
+}
+const accent = new THREE.PointLight(0x44ffaa, 6, 7); accent.position.set(0, 1.5, -1); scene.add(accent);
 
-// ---------- Station 2: Message of the Day board (back wall) ----------
-const motd = textPanel(
-  [['MESSAGE OF THE DAY', 80, 130], ['Welcome To Alpha Testing For Gorlas', 70, 300], ['play tag. have fun.', 44, 400]],
-  3.2, 1.8, '#1b2a1b', '#ffe082');
-motd.position.set(0, 2.1, -ROOM.d / 2 + 0.11);
-scene.add(motd);
-box(3.4, 2.0, 0.06, 0x5d4037, 0, 2.1, -ROOM.d / 2 + 0.08);
+// ---------- Room shell ----------
+const floorTex = canvasTexture(1024, 1024, (g, w, h) => {
+  g.fillStyle = '#c9d3d8'; g.fillRect(0, 0, w, h);
+  const n = 12, s = w / n;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    g.fillStyle = (i + j) % 2 ? '#c2ccd2' : '#d0d9de'; g.fillRect(i * s, j * s, s, s);
+  }
+  g.strokeStyle = '#8fa1ab'; g.lineWidth = 3;
+  for (let i = 0; i <= n; i++) { g.beginPath(); g.moveTo(i * s, 0); g.lineTo(i * s, h); g.stroke(); g.beginPath(); g.moveTo(0, i * s); g.lineTo(w, i * s); g.stroke(); }
+});
+box(ROOM.w, 0.1, ROOM.d, new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.35, metalness: 0.2 }), 0, -0.05, 0);
+
+const wallTex = canvasTexture(1536, 512, (g, w, h) => {
+  g.fillStyle = '#aebcc3'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#8196a1'; g.lineWidth = 4;
+  for (let x = 0; x <= w; x += 256) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
+  g.fillStyle = '#8196a1'; g.fillRect(0, h * 0.62, w, 6);          // chair rail
+  g.fillStyle = '#9fb0b9'; g.fillRect(0, h * 0.62 + 6, w, h * 0.38); // lower panel
+  for (let x = -60; x < w; x += 60) {                                // hazard stripe at the bottom
+    g.fillStyle = '#f2c230';
+    g.beginPath(); g.moveTo(x, h); g.lineTo(x + 30, h); g.lineTo(x + 60, h - 28); g.lineTo(x + 30, h - 28); g.fill();
+  }
+  g.fillStyle = '#1b2228'; g.fillRect(0, h - 28, w, 2);
+});
+const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.8 });
+box(ROOM.w, ROOM.h, 0.2, wallMat, 0, ROOM.h / 2, -ROOM.d / 2);
+box(ROOM.w, ROOM.h, 0.2, wallMat, 0, ROOM.h / 2, ROOM.d / 2).rotation.y = Math.PI;
+const wl = box(ROOM.d, ROOM.h, 0.2, wallMat, -ROOM.w / 2, ROOM.h / 2, 0); wl.rotation.y = Math.PI / 2;
+const wr = box(ROOM.d, ROOM.h, 0.2, wallMat, ROOM.w / 2, ROOM.h / 2, 0); wr.rotation.y = -Math.PI / 2;
+box(ROOM.w, 0.1, ROOM.d, std(0xe6ebee), 0, ROOM.h + 0.05, 0);            // ceiling
+
+// ceiling light panels
+const lightMat = new THREE.MeshBasicMaterial({ color: 0xf4fffa });
+for (const x of [-3, 0, 3]) for (const z of [-3, 1.5]) box(1.6, 0.05, 0.5, lightMat, x, ROOM.h - 0.02, z);
+
+// signs
+const sign = makePanel(4.4, 0.7, 1024, (g, w, h) => {
+  g.fillStyle = '#0b1218'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#44ffaa'; g.lineWidth = 8; g.strokeRect(8, 8, w - 16, h - 16);
+  g.fillStyle = '#44ffaa'; g.textAlign = 'center'; g.font = 'bold 110px sans-serif';
+  g.fillText('GORLAS LABORATORY', w / 2, h / 2 + 38);
+});
+sign.mesh.position.set(0, 3.45, -ROOM.d / 2 + 0.11); scene.add(sign.mesh);
+
+const exitDoor = new THREE.Group(); exitDoor.position.set(0, 0, ROOM.d / 2 - 0.11); exitDoor.rotation.y = Math.PI; scene.add(exitDoor);
+box(1.6, 2.4, 0.08, std(0x37474f), 0, 1.2, 0, exitDoor);
+box(1.3, 2.2, 0.1, std(0x546e7a), 0, 1.1, 0.02, exitDoor);
+const exitSign = makePanel(0.8, 0.25, 256, (g, w, h) => { g.fillStyle = '#b71c1c'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = 'bold 64px sans-serif'; g.fillText('EXIT', w / 2, h / 2 + 22); });
+exitSign.mesh.position.set(0, 2.6, 0.01); exitDoor.add(exitSign.mesh);
+
+// ---------- Lab benches + beakers (back wall) ----------
+for (const x of [-3.8, 3.8]) {
+  box(2.6, 0.9, 0.9, std(0x607d8b), x, 0.45, -5.4);
+  box(2.7, 0.06, 1.0, std(0x263238), x, 0.93, -5.4);
+  for (let i = 0; i < 3; i++) {
+    const col = [0x66ffcc, 0xff6688, 0xffd54f][(i + (x > 0 ? 1 : 0)) % 3];
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.3, 16), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.75 }));
+    b.position.set(x - 0.8 + i * 0.8, 1.11, -5.4); scene.add(b);
+  }
+}
+
+// ---------- Containment tanks ----------
+function makeTank(x, z) {
+  const tank = new THREE.Group(); tank.position.set(x, 0, z); scene.add(tank);
+  const metal = std(0x263238, { metalness: 0.6, roughness: 0.4 });
+  tank.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.8, 0.25, 24), metal), { position: new THREE.Vector3(0, 0.125, 0) }));
+  tank.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.2, 24), metal), { position: new THREE.Vector3(0, 2.7, 0) }));
+  const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 2.4, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0xbfffee, transparent: true, opacity: 0.18, roughness: 0.05, side: THREE.DoubleSide }));
+  glass.position.y = 1.45; tank.add(glass);
+  return tank;
+}
+const tankA = makeTank(-5.0, -3.6);
+const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 2.2, 24), new THREE.MeshBasicMaterial({ color: 0x33ff99, transparent: true, opacity: 0.2, depthWrite: false }));
+liquid.position.y = 1.4; tankA.add(liquid);
+// the specimen
+const gorilla = new THREE.Group(); gorilla.position.y = 1.35; tankA.add(gorilla);
+const fur = std(0x2b2220, { roughness: 1 });
+const part = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); gorilla.add(m); return m; };
+part(new THREE.SphereGeometry(0.28, 16, 16), fur, 0, 0, 0).scale.set(1.2, 1.3, 0.9);
+part(new THREE.SphereGeometry(0.17, 16, 16), fur, 0, 0.5, 0.05);
+part(new THREE.SphereGeometry(0.08, 12, 12), std(0x6d5a4e), 0, 0.47, 0.17);
+for (const s of [-1, 1]) {
+  const arm = part(new THREE.CylinderGeometry(0.07, 0.06, 0.8, 10), fur, s * 0.42, -0.1, 0); arm.rotation.z = s * 0.25;
+  part(new THREE.SphereGeometry(0.1, 10, 10), fur, s * 0.52, -0.5, 0);
+  part(new THREE.SphereGeometry(0.06, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffee88 }), s * 0.07, 0.53, 0.19);
+}
+const tankB = makeTank(5.0, -3.6);
+const tankSign = makePanel(0.9, 0.35, 512, (g, w, h) => {
+  g.fillStyle = '#b71c1c'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.textAlign = 'center';
+  g.font = 'bold 48px sans-serif'; g.fillText('SPECIMEN 02', w / 2, 90); g.fillText('ESCAPED', w / 2, 160);
+});
+tankSign.mesh.position.set(0, 1.5, 0.67); tankB.add(tankSign.mesh);
+// bubbles
+const BUB = 40, bubPos = new Float32Array(BUB * 3);
+for (let i = 0; i < BUB; i++) { bubPos[i * 3] = (Math.random() - 0.5) * 0.9; bubPos[i * 3 + 1] = Math.random() * 2.2 + 0.3; bubPos[i * 3 + 2] = (Math.random() - 0.5) * 0.9; }
+const bubGeo = new THREE.BufferGeometry(); bubGeo.setAttribute('position', new THREE.BufferAttribute(bubPos, 3));
+const bubbles = new THREE.Points(bubGeo, new THREE.PointsMaterial({ color: 0xccffee, size: 0.035, transparent: true, opacity: 0.7 }));
+tankA.add(bubbles);
+
+// ---------- Center hologram pad ----------
+const pad = new THREE.Group(); pad.position.set(0, 0, -1); scene.add(pad);
+pad.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.05, 0.08, 40), std(0x1b262d, { metalness: 0.5 })), { position: new THREE.Vector3(0, 0.04, 0) }));
+const ring = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.02, 8, 48), new THREE.MeshBasicMaterial({ color: 0x44ffaa }));
+ring.rotation.x = Math.PI / 2; ring.position.y = 0.1; pad.add(ring);
+const holo = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 1), new THREE.MeshBasicMaterial({ color: 0x44ffaa, wireframe: true, transparent: true, opacity: 0.8 }));
+holo.position.y = 1.3; pad.add(holo);
+const holoRing = new THREE.Mesh(new THREE.TorusGeometry(0.65, 0.01, 8, 48), new THREE.MeshBasicMaterial({ color: 0x88ffdd }));
+holoRing.position.y = 1.3; pad.add(holoRing);
+
+// ---------- Station 1: Computer (left wall) ----------
+const computer = new THREE.Group(); computer.position.set(-5.35, 0, 0); computer.rotation.y = Math.PI / 2; scene.add(computer);
+box(2.0, 0.08, 0.85, std(0x263238), 0, 0.8, 0, computer);
+box(0.06, 0.8, 0.8, std(0x455a64), -0.9, 0.4, 0, computer);
+box(0.06, 0.8, 0.8, std(0x455a64), 0.9, 0.4, 0, computer);
+box(0.5, 0.03, 0.18, std(0x111111), 0, 0.85, 0.2, computer);                     // keyboard
+box(0.08, 0.25, 0.08, std(0x111111), 0, 0.97, -0.1, computer);                   // stand
+box(1.2, 0.75, 0.06, std(0x111111), 0, 1.45, -0.12, computer);                   // monitor body
+const termLines = ['> GORLAS LAB TERMINAL v0.1', '> connecting to lobby server...', '> rooms: coming soon', '> settings: coming soon'];
+let cursorOn = true;
+const screen = makePanel(1.1, 0.65, 1024, (g, w, h) => {
+  g.fillStyle = '#04120c'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#44ffaa'; g.font = 'bold 54px monospace'; g.textAlign = 'left';
+  termLines.forEach((t, i) => g.fillText(t, 40, 90 + i * 85));
+  if (cursorOn) g.fillRect(40, 90 + termLines.length * 85 - 45, 30, 52);
+  g.fillStyle = 'rgba(0,0,0,0.18)'; for (let y = 0; y < h; y += 6) g.fillRect(0, y, w, 2);
+});
+screen.mesh.position.set(0, 1.45, -0.085); computer.add(screen.mesh); // faces +z, the room side
+const chair = new THREE.Group(); chair.position.set(0, 0, 0.9); computer.add(chair);
+box(0.5, 0.08, 0.5, std(0x37474f), 0, 0.5, 0, chair);
+box(0.5, 0.5, 0.07, std(0x37474f), 0, 0.8, 0.25, chair);
+box(0.06, 0.5, 0.06, std(0x90a4ae), 0, 0.25, 0, chair);
+const compLabel = makePanel(1.2, 0.2, 512, (g, w, h) => { g.fillStyle = '#0b1218'; g.fillRect(0, 0, w, h); g.fillStyle = '#44ffaa'; g.textAlign = 'center'; g.font = 'bold 64px sans-serif'; g.fillText('COMPUTER', w / 2, h / 2 + 22); });
+compLabel.mesh.position.set(0, 2.1, -0.1); computer.add(compLabel.mesh);
+
+// ---------- Station 2: Message of the Day (back wall) ----------
+let motdText = 'Welcome to Gorlas!\nTag your friends. Do not get tagged.';
+let motdDate = '';
+const motd = makePanel(3.2, 1.8, 1024, (g, w, h) => {
+  g.fillStyle = '#1f2a1c'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#ffe082'; g.textAlign = 'center'; g.font = 'bold 70px sans-serif'; g.fillText('MESSAGE OF THE DAY', w / 2, 100);
+  g.fillRect(120, 125, w - 240, 5);
+  g.fillStyle = '#f5f5dc'; g.font = '46px sans-serif'; g.textAlign = 'left';
+  wrapText(g, motdText, 70, 215, w - 140, 62);
+  if (motdDate) { g.fillStyle = '#a5946a'; g.font = '30px sans-serif'; g.textAlign = 'right'; g.fillText(motdDate, w - 50, h - 30); }
+});
+motd.mesh.position.set(0, 2.05, -ROOM.d / 2 + 0.115); scene.add(motd.mesh);
+box(3.4, 2.0, 0.05, std(0x5d4037), 0, 2.05, -ROOM.d / 2 + 0.09);
+// Edit motd.txt in the repo to change this without touching the code.
+// First line = date/label, the rest = the message.
+fetch('./motd.txt?v=' + Date.now()).then((r) => (r.ok ? r.text() : Promise.reject()))
+  .then((t) => { const [first, ...rest] = t.trim().split('\n'); motdDate = first; motdText = rest.join('\n').trim() || motdText; motd.redraw(); })
+  .catch(() => {});
 
 // ---------- Station 3: Map voting (right wall) ----------
-// Five maps exist, but only 3 are offered each round.
 const ALL_MAPS = ['Forest', 'Caves', 'Monk.co', 'Canyon', 'Beach'];
-const MAPS_PER_ROUND = 3;
-const ROUND_SECONDS = 30; // placeholder timer; the server will drive rounds later
+const MAP_COLORS = { Forest: ['#2e7d32', '#0f3a14'], Caves: ['#6d4c41', '#2a1c17'], 'Monk.co': ['#f9a825', '#5a3b00'], Canyon: ['#d84315', '#4a1608'], Beach: ['#29b6f6', '#0b3a52'] };
+const MAPS_PER_ROUND = 3, ROUND_SECONDS = 60; // placeholder timer; the server will drive rounds later
 
-const voteGroup = new THREE.Group();
-voteGroup.position.set(ROOM.w / 2 - 0.2, 0, 0);
-voteGroup.rotation.y = -Math.PI / 2;
-scene.add(voteGroup);
-
-let offered = [];          // the 3 maps for this round
-let votes = {};            // map name -> vote count
-let roundEndsAt = 0;
-const voteButtons = [];
-const voteSlots = [];      // one canvas/texture per button slot
-
-function drawSlot(i) {
-  const { canvas, tex } = voteSlots[i];
-  const name = offered[i];
-  const g = canvas.getContext('2d');
-  g.fillStyle = '#1a2330'; g.fillRect(0, 0, canvas.width, canvas.height);
-  g.fillStyle = '#ffffff'; g.textAlign = 'center';
-  g.font = `bold ${name.length > 6 ? 90 : 120}px sans-serif`;
-  g.fillText(name, canvas.width / 2, 200);
-  g.font = 'bold 180px sans-serif'; g.fillStyle = '#9fe8c0';
-  g.fillText(String(votes[name]), canvas.width / 2, 420);
-  tex.needsUpdate = true;
-}
+const voteGroup = new THREE.Group(); voteGroup.position.set(ROOM.w / 2 - 0.2, 0, 0); voteGroup.rotation.y = -Math.PI / 2; scene.add(voteGroup);
+box(4.6, 2.9, 0.05, std(0x263238), 0, 1.65, -0.08, voteGroup);
+let offered = [], votes = {}, myVote = -1, hoverSlot = -1, roundEndsAt = 0, lastSecond = -1;
+const voteButtons = [], slotPanels = [];
 
 for (let i = 0; i < MAPS_PER_ROUND; i++) {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
-  const tex = new THREE.CanvasTexture(c);
-  voteSlots.push({ canvas: c, tex });
-  const btn = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 0.12), new THREE.MeshBasicMaterial({ map: tex }));
-  btn.position.set((i - 1) * 1.3, 1.5, 0);
-  btn.userData.slot = i;
-  voteGroup.add(btn);
-  voteButtons.push(btn);
+  const p = makePanel(1.2, 1.2, 512, (g, w, h) => {
+    const name = offered[i]; if (!name) return;
+    const [c1, c2] = MAP_COLORS[name];
+    const grad = g.createLinearGradient(0, 0, 0, h); grad.addColorStop(0, c1); grad.addColorStop(1, c2);
+    g.fillStyle = grad; g.fillRect(0, 0, w, h);
+    g.lineWidth = 18;
+    if (myVote === i) { g.strokeStyle = '#44ffaa'; g.strokeRect(9, 9, w - 18, h - 18); }
+    else if (hoverSlot === i) { g.strokeStyle = '#ffffff'; g.strokeRect(9, 9, w - 18, h - 18); }
+    g.fillStyle = '#fff'; g.textAlign = 'center';
+    g.font = `bold ${name.length > 6 ? 84 : 108}px sans-serif`; g.fillText(name, w / 2, 150);
+    g.font = 'bold 190px sans-serif'; g.fillText(String(votes[name]), w / 2, 350);
+    g.font = 'bold 40px sans-serif'; g.fillStyle = myVote === i ? '#44ffaa' : 'rgba(255,255,255,0.7)';
+    g.fillText(myVote === i ? 'YOUR VOTE' : 'VOTE', w / 2, 450);
+  });
+  p.mesh.position.set((i - 1) * 1.4, 1.5, 0); p.mesh.userData.slot = i;
+  voteGroup.add(p.mesh); voteButtons.push(p.mesh); slotPanels.push(p);
 }
-const voteTitle = textPanel([['VOTE FOR A MAP', 90, 110]], 2.4, 0.3, '#0b0f14');
-voteTitle.position.set(0, 2.5, 0);
-voteGroup.add(voteTitle);
-const winnerBoard = textPanel([['Leading: none yet', 60, 90]], 2.4, 0.2, '#0b0f14', '#ffe082');
-winnerBoard.position.set(0, 0.6, 0);
-voteGroup.add(winnerBoard);
-
-function updateWinner(secondsLeft = 0) {
+const voteTitle = makePanel(2.6, 0.3, 1024, (g, w, h) => {
+  g.fillStyle = '#0b1218'; g.fillRect(0, 0, w, h); g.fillStyle = '#44ffaa'; g.textAlign = 'center'; g.font = 'bold 84px sans-serif'; g.fillText('VOTE FOR A MAP', w / 2, h / 2 + 30);
+});
+voteTitle.mesh.position.set(0, 2.55, 0); voteGroup.add(voteTitle.mesh);
+const statusBar = makePanel(3.6, 0.36, 1024, (g, w, h) => {
+  g.fillStyle = '#0b1218'; g.fillRect(0, 0, w, h);
   const best = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
-  const g = winnerBoard.material.map.image.getContext('2d');
-  g.fillStyle = '#0b0f14'; g.fillRect(0, 0, 1024, 85);
-  g.fillStyle = '#ffe082'; g.textAlign = 'center'; g.font = 'bold 48px sans-serif';
-  const lead = best[1] > 0 ? `Leading: ${best[0]} (${best[1]})` : 'Leading: none yet';
-  g.fillText(`${lead}  |  next round ${secondsLeft}s`, 512, 62);
-  winnerBoard.material.map.needsUpdate = true;
-}
+  g.fillStyle = '#ffe082'; g.textAlign = 'center'; g.font = 'bold 54px sans-serif';
+  g.fillText(best && best[1] > 0 ? `Leading: ${best[0]} (${best[1]})` : 'Leading: nobody yet', w / 2, 62);
+  const left = Math.max(0, (roundEndsAt - performance.now()) / 1000);
+  g.fillStyle = '#263238'; g.fillRect(40, 85, w - 80, 22);
+  g.fillStyle = '#44ffaa'; g.fillRect(40, 85, (w - 80) * Math.min(1, left / ROUND_SECONDS), 22);
+  g.fillStyle = '#fff'; g.font = 'bold 34px sans-serif'; g.fillText(`next round in ${Math.ceil(left)}s`, w / 2, 148);
+});
+statusBar.mesh.position.set(0, 0.62, 0); voteGroup.add(statusBar.mesh);
 
-// Pick 3 random maps out of the 5 and reset the votes.
 function startNewRound(now) {
-  const pool = [...ALL_MAPS];
-  offered = [];
-  for (let i = 0; i < MAPS_PER_ROUND; i++) {
-    offered.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
-  }
-  votes = Object.fromEntries(offered.map((m) => [m, 0]));
-  roundEndsAt = now + ROUND_SECONDS * 1000;
-  for (let i = 0; i < MAPS_PER_ROUND; i++) drawSlot(i);
-  updateWinner(ROUND_SECONDS);
+  const pool = [...ALL_MAPS]; offered = [];
+  for (let i = 0; i < MAPS_PER_ROUND; i++) offered.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  votes = Object.fromEntries(offered.map((m) => [m, 0])); myVote = -1; hoverSlot = -1;
+  roundEndsAt = now + ROUND_SECONDS * 1000; lastSecond = -1;
+  slotPanels.forEach((p) => p.redraw());
 }
+function castVote(slot) {
+  if (myVote === slot) return false;
+  if (myVote >= 0) votes[offered[myVote]]--;
+  votes[offered[slot]]++; myVote = slot;
+  slotPanels.forEach((p) => p.redraw()); lastSecond = -1; return true;
+}
+function setHover(slot) { if (slot !== hoverSlot) { hoverSlot = slot; slotPanels.forEach((p) => p.redraw()); } }
 startNewRound(performance.now());
-let lastShownSecond = -1;
 
-// ---------- Controllers ("gorilla hands") ----------
+// ---------- Floating dust ----------
+const DUST = 150, dustPos = new Float32Array(DUST * 3);
+for (let i = 0; i < DUST; i++) { dustPos[i * 3] = (Math.random() - 0.5) * 11; dustPos[i * 3 + 1] = Math.random() * 3.8; dustPos[i * 3 + 2] = (Math.random() - 0.5) * 11; }
+const dustGeo = new THREE.BufferGeometry(); dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+scene.add(new THREE.Points(dustGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.02, transparent: true, opacity: 0.45 })));
+
+// ---------- Hands, lasers ----------
 const hands = [];
+const dot = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffffff })); dot.visible = false; scene.add(dot);
 for (let i = 0; i < 2; i++) {
   const ctrl = renderer.xr.getController(i);
-  const hand = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 16), mat(0x4a3b2a));
-  ctrl.add(hand);
+  ctrl.add(new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 16), std(0x3a2d24, { roughness: 1 })));
+  const laser = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0x44ffaa, transparent: true, opacity: 0.7 }));
+  laser.scale.z = 1.5; ctrl.add(laser);
   rig.add(ctrl);
-  const state = { ctrl, gripping: false, last: new THREE.Vector3(), cool: 0 };
-  ctrl.addEventListener('selectstart', () => { state.pressed = true; });
-  ctrl.addEventListener('selectend', () => { state.pressed = false; });
-  ctrl.addEventListener('squeezestart', () => { state.gripping = true; state.last.copy(ctrl.position); });
-  ctrl.addEventListener('squeezeend', () => { state.gripping = false; });
-  hands.push(state);
+  const h = { ctrl, laser, src: null, last: new THREE.Vector3(), gripWas: false, trigWas: false, snapReady: true };
+  ctrl.addEventListener('connected', (e) => { h.src = e.data; });
+  ctrl.addEventListener('disconnected', () => { h.src = null; });
+  hands.push(h);
 }
+function pulse(h, strength = 0.6, ms = 80) { try { h.src?.gamepad?.hapticActuators?.[0]?.pulse(strength, ms); } catch (e) {} }
 
-// ---------- Update loop ----------
-const tmp = new THREE.Vector3();
-const raycaster = new THREE.Raycaster();
-const BOUND_X = ROOM.w / 2 - 0.5, BOUND_Z = ROOM.d / 2 - 0.5;
+// ---------- Movement ----------
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _fwd = new THREE.Vector3(), _right = new THREE.Vector3();
+function turnRig(angle) { // turn around the player's head, not the rig origin
+  camera.getWorldPosition(_a); _b.copy(_a);
+  rig.rotation.y += angle; rig.updateMatrixWorld(true);
+  camera.getWorldPosition(_a); rig.position.add(_b.sub(_a));
+}
+function clampRig() {
+  rig.position.x = THREE.MathUtils.clamp(rig.position.x, -LIMIT, LIMIT);
+  rig.position.z = THREE.MathUtils.clamp(rig.position.z, -LIMIT, LIMIT);
+}
+function headForward() { camera.getWorldDirection(_fwd); _fwd.y = 0; _fwd.normalize(); _right.set(-_fwd.z, 0, _fwd.x); }
 
+// ---------- Desktop preview (Chromebook, no headset) ----------
+const keys = {}; let yaw = 0, pitch = 0, dragging = false;
+addEventListener('keydown', (e) => { keys[e.code] = true; }); addEventListener('keyup', (e) => { keys[e.code] = false; });
+renderer.domElement.addEventListener('pointerdown', () => { dragging = true; });
+addEventListener('pointerup', () => { dragging = false; });
+addEventListener('pointermove', (e) => { if (dragging && !renderer.xr.isPresenting) { yaw -= e.movementX * 0.004; pitch = THREE.MathUtils.clamp(pitch - e.movementY * 0.004, -1.2, 1.2); } });
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+renderer.domElement.addEventListener('click', (e) => {
+  if (renderer.xr.isPresenting) return;
+  ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.intersectObjects(voteButtons)[0]; if (hit) castVote(hit.object.userData.slot);
+});
+
+// ---------- Main loop ----------
+const clock = new THREE.Clock(), _pos = new THREE.Vector3(), _dir = new THREE.Vector3(), _q = new THREE.Quaternion(), _d = new THREE.Vector3();
 renderer.setAnimationLoop((time) => {
-  // Round timer: when it runs out, a new set of 3 maps is offered.
+  const dt = Math.min(clock.getDelta(), 0.1), t = time / 1000;
+
+  // round timer + status bar (once per second)
   const now = performance.now();
-  if (now >= roundEndsAt) { startNewRound(now); lastShownSecond = -1; }
-  const secondsLeft = Math.ceil((roundEndsAt - now) / 1000);
-  if (secondsLeft !== lastShownSecond) { lastShownSecond = secondsLeft; updateWinner(secondsLeft); }
+  if (now >= roundEndsAt) startNewRound(now);
+  const sec = Math.ceil((roundEndsAt - now) / 1000);
+  if (sec !== lastSecond) { lastSecond = sec; statusBar.redraw(); }
+  const blink = Math.floor(t * 2) % 2 === 0;
+  if (blink !== cursorOn) { cursorOn = blink; screen.redraw(); }
 
-  // Gorilla-Tag-style push: hold grip and pull your hand to move the world.
-  // (Placeholder for real arm-swing locomotion. Replace later.)
-  for (const h of hands) {
-    if (h.gripping) {
-      tmp.copy(h.ctrl.position).sub(h.last);
-      rig.position.x -= tmp.x;
-      rig.position.z -= tmp.z;
-    }
-    h.last.copy(h.ctrl.position);
+  // ambient animation
+  holo.rotation.y = t * 0.8; holo.rotation.x = t * 0.3; holoRing.rotation.x = t * 0.9; holoRing.rotation.y = t * 0.5;
+  ring.material.color.setHSL(0.42, 1, 0.55 + Math.sin(t * 2) * 0.1);
+  gorilla.position.y = 1.35 + Math.sin(t * 0.8) * 0.12; gorilla.rotation.y = Math.sin(t * 0.3) * 0.5;
+  for (let i = 0; i < BUB; i++) { bubPos[i * 3 + 1] += dt * 0.25; if (bubPos[i * 3 + 1] > 2.5) bubPos[i * 3 + 1] = 0.3; }
+  bubGeo.attributes.position.needsUpdate = true;
+  for (let i = 0; i < DUST; i++) { dustPos[i * 3 + 1] += dt * 0.03; if (dustPos[i * 3 + 1] > 3.9) dustPos[i * 3 + 1] = 0.1; }
+  dustGeo.attributes.position.needsUpdate = true;
 
-    // Trigger on a vote button to vote
-    if (h.pressed && time > h.cool) {
-      const origin = new THREE.Vector3(); h.ctrl.getWorldPosition(origin);
-      const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(h.ctrl.getWorldQuaternion(new THREE.Quaternion()));
-      raycaster.set(origin, dir);
-      const hit = raycaster.intersectObjects(voteButtons)[0];
-      if (hit && hit.distance < 5) {
-        const slot = hit.object.userData.slot;
-        votes[offered[slot]]++;
-        drawSlot(slot);
-        lastShownSecond = -1; // force the board to refresh
-        h.cool = time + 400;
+  if (renderer.xr.isPresenting) {
+    let anyHover = -1;
+    for (const h of hands) {
+      const gp = h.src?.gamepad;
+      // Thumbsticks: left = walk, right = snap turn
+      if (gp && gp.axes.length >= 4) {
+        const ax = gp.axes[2], ay = gp.axes[3];
+        if (h.src.handedness === 'left' && Math.hypot(ax, ay) > 0.15) {
+          headForward();
+          rig.position.addScaledVector(_fwd, -ay * 2.5 * dt).addScaledVector(_right, ax * 2.5 * dt);
+        }
+        if (h.src.handedness === 'right') {
+          if (Math.abs(ax) > 0.7 && h.snapReady) { turnRig(ax > 0 ? -Math.PI / 6 : Math.PI / 6); h.snapReady = false; }
+          if (Math.abs(ax) < 0.3) h.snapReady = true;
+        }
       }
+      // Grip: pull your hand to push yourself (placeholder for arm-swing)
+      const grip = !!gp?.buttons[1]?.pressed;
+      if (grip) {
+        if (!h.gripWas) h.last.copy(h.ctrl.position);
+        _d.copy(h.ctrl.position).sub(h.last); _d.y = 0; _d.applyQuaternion(rig.quaternion);
+        rig.position.sub(_d);
+      }
+      h.gripWas = grip; h.last.copy(h.ctrl.position);
+
+      // Laser + trigger voting
+      h.ctrl.getWorldPosition(_pos); h.ctrl.getWorldQuaternion(_q);
+      _dir.set(0, 0, -1).applyQuaternion(_q); ray.set(_pos, _dir);
+      const hit = ray.intersectObjects(voteButtons)[0];
+      h.laser.scale.z = hit ? hit.distance : 1.5;
+      if (hit) { anyHover = hit.object.userData.slot; dot.visible = true; dot.position.copy(hit.point); }
+      const trig = !!gp?.buttons[0]?.pressed;
+      if (trig && !h.trigWas && hit && castVote(hit.object.userData.slot)) pulse(h);
+      h.trigWas = trig;
     }
+    if (anyHover < 0) dot.visible = false;
+    setHover(anyHover);
+  } else {
+    // desktop preview: WASD + drag to look
+    rig.rotation.y = yaw; camera.rotation.x = pitch;
+    headForward();
+    const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+    const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+    rig.position.addScaledVector(_fwd, f * 2.5 * dt).addScaledVector(_right, s * 2.5 * dt);
   }
-  rig.position.x = THREE.MathUtils.clamp(rig.position.x, -BOUND_X, BOUND_X);
-  rig.position.z = THREE.MathUtils.clamp(rig.position.z, -BOUND_Z, BOUND_Z);
+  clampRig();
   renderer.render(scene, camera);
 });
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
 });
