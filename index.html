@@ -20,3 +20,25 @@
 <script type="module" src="./main.js"></script>
 </body>
 </html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gorlas</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0a0e13; overflow: hidden; font-family: sans-serif; }
+  #info { position: fixed; top: 10px; left: 10px; right: 10px; color: #9fe8c0; font-size: 13px; z-index: 5; pointer-events: none; text-shadow: 0 0 4px #000; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="info">Quest: Enter VR. Left stick walk, right stick turn, trigger to vote.<br>Computer preview: WASD to move, drag to look, click a map to vote.</div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
