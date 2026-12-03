@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { SERVER_URL } from './config.js';
 import { Net } from './net.js';
+import { buildForest } from './forest.js';
+import { pushOutOfPoly } from './physics.js';
 
 // =====================================================================
 // Gorlas lobby: laboratory room with computer, message of the day, map voting
@@ -197,6 +199,10 @@ let privDraft = '';           // digits typed for a private room
 let netBusy = false;          // true while waiting for the server
 let lastSend = 0;
 const remotes = new Map();    // other players: id -> avatar
+let roomInfo = null;          // what the server says about your room: phase, map choices, countdown
+let game = null;              // the game you are playing right now (null = you are in the lobby)
+let forest = null;            // the Forest map, built the first time it is needed
+const FOREST_X = 300;         // the Forest is built far from the lobby so the two never overlap
 
 // ---------- Player name (set once, then locked) ----------
 const NAME_KEY = 'gorlas.playerName';
@@ -349,6 +355,10 @@ async function joinFlow(request) {
   if (!r.ok) { compMsg = r.error || 'could not join'; return; }
   currentRoom = { code: r.room, public: r.public };
   clearRemotes(); r.players.forEach(addRemote);
+  roomInfo = { phase: r.phase, at: performance.now(), total: 30, secs: null, players: 1, min: 2 };
+  if (r.lobby) applyLobbyInfo(r.lobby);
+  if (r.phase !== 'lobby') roomInfo.phase = r.phase;   // a game is already running: you join the next round
+  ensureForest();
   compPage = 'room'; compMsg = ''; lastSend = 0;
 }
 function pressComputer(id) {
@@ -366,7 +376,7 @@ function pressComputer(id) {
   else if (id.startsWith('p:')) { if (privDraft.length < 4) privDraft += id.slice(2); }
   else if (id === 'pdel') privDraft = privDraft.slice(0, -1);
   else if (id === 'pjoin') { if (privDraft.length === 4) runBusy(() => joinFlow(() => net.joinPrivate(privDraft))); else compMsg = 'type 4 digits'; }
-  else if (id === 'leave') { net.leave(); currentRoom = null; clearRemotes(); }
+  else if (id === 'leave') { net.leave(); leaveRoomLocal(''); }
   else if (id === 'back') compPage = compPage === 'private' ? 'room' : 'menu';
   else if (id === 'color') { colorIdx = (colorIdx + 1) % HAND_COLORS.length; for (const h of hands) h.baseColor = HAND_COLORS[colorIdx][1]; }
   else if (id === 'turn') turnIdx = (turnIdx + 1) % TURN_MODES.length;
@@ -432,13 +442,20 @@ const voteTitle = makePanel(2.6, 0.3, 1024, (g, w, h) => {
 voteTitle.mesh.position.set(0, 2.55, 0); voteGroup.add(voteTitle.mesh);
 const statusBar = makePanel(3.6, 0.36, 1024, (g, w, h) => {
   g.fillStyle = '#0b1218'; g.fillRect(0, 0, w, h);
-  const best = Object.entries(votes).sort((a, b) => b[1] - a[1])[0];
-  g.fillStyle = '#ffe082'; g.textAlign = 'center'; g.font = 'bold 54px sans-serif';
-  g.fillText(best && best[1] > 0 ? `Leading: ${best[0]} (${best[1]})` : 'Leading: nobody yet', w / 2, 62);
-  const left = Math.max(0, (roundEndsAt - performance.now()) / 1000);
+  const best = Object.entries(votes).sort((x, y) => y[1] - x[1])[0], now = performance.now();
+  let line1 = best && best[1] > 0 ? `Leading: ${best[0]} (${best[1]})` : 'Leading: nobody yet', line2, frac = 0;
+  if (!currentRoom) {
+    const left = Math.max(0, (roundEndsAt - now) / 1000); frac = Math.min(1, left / ROUND_SECONDS);
+    line2 = `practice vote, new maps in ${Math.ceil(left)}s. Join a room to play!`;
+  } else if (!roomInfo || roomInfo.phase === 'lobby') {
+    if (roomInfo && roomInfo.secs != null) { const left = Math.max(0, roomInfo.secs - (now - roomInfo.at) / 1000); frac = Math.min(1, left / (roomInfo.total || 30)); line2 = `game starts in ${Math.ceil(left)}s`; }
+    else line2 = `waiting for players (${roomInfo ? roomInfo.players : 1}/${roomInfo ? roomInfo.min : 2})`;
+  } else if (roomInfo.phase === 'playing') { line1 = 'Game in progress'; line2 = 'you join the next round'; }
+  else { line1 = 'Game over'; line2 = 'back to the lobby soon...'; }
+  g.fillStyle = '#ffe082'; g.textAlign = 'center'; g.font = 'bold 54px sans-serif'; g.fillText(line1, w / 2, 62);
   g.fillStyle = '#263238'; g.fillRect(40, 85, w - 80, 22);
-  g.fillStyle = '#44ffaa'; g.fillRect(40, 85, (w - 80) * Math.min(1, left / ROUND_SECONDS), 22);
-  g.fillStyle = '#fff'; g.font = 'bold 34px sans-serif'; g.fillText(`next round in ${Math.ceil(left)}s`, w / 2, 148);
+  g.fillStyle = '#44ffaa'; g.fillRect(40, 85, (w - 80) * frac, 22);
+  g.fillStyle = '#fff'; g.font = 'bold 34px sans-serif'; g.fillText(line2, w / 2, 148);
 });
 statusBar.mesh.position.set(0, 0.62, 0); voteGroup.add(statusBar.mesh);
 
@@ -451,12 +468,32 @@ function startNewRound(now) {
 }
 function castVote(slot) {
   if (myVote === slot) return false;
+  if (currentRoom) { // in a room the server counts the votes
+    if (!roomInfo || roomInfo.phase !== 'lobby') return false;
+    myVote = slot; net.send({ t: 'vote', slot });
+    slotPanels.forEach((p) => p.redraw()); return true;
+  }
   if (myVote >= 0) votes[offered[myVote]]--;
   votes[offered[slot]]++; myVote = slot;
   slotPanels.forEach((p) => p.redraw()); lastSecond = -1; return true;
 }
 function setHover(slot) { if (slot !== hoverSlot) { hoverSlot = slot; slotPanels.forEach((p) => p.redraw()); } }
 startNewRound(performance.now());
+
+// The server decides the map choices, the votes and the countdown for a room.
+function applyLobbyInfo(info) {
+  const changed = info.offered.join() !== offered.join();
+  offered = info.offered.slice(); votes = Object.fromEntries(offered.map((m, i) => [m, info.counts[i]]));
+  if (changed || info.reset) myVote = -1;
+  roomInfo = { ...(roomInfo || {}), phase: 'lobby', secs: info.secs, total: info.total, players: info.players, min: info.min, at: performance.now() };
+  slotPanels.forEach((p) => p.redraw()); lastSecond = -1;
+}
+function leaveRoomLocal(msg) {
+  currentRoom = null; roomInfo = null; clearRemotes();
+  if (game) returnToLobby();
+  startNewRound(performance.now()); compMsg = msg;
+}
+function ensureForest() { if (!forest) { forest = buildForest(FOREST_X, 0); forest.group.visible = false; scene.add(forest.group); } }
 
 // ---------- Floating dust ----------
 const DUST = 150, dustPos = new Float32Array(DUST * 3);
@@ -488,11 +525,13 @@ const STICK_WALK = true;   // left-stick walking, handy while testing. Set false
 const ARM_SCALE = 2.0;     // your virtual arms are this many times longer than your real ones, so you can reach the floor
 const GRAVITY = 5.5;       // m/s^2 while no hand is touching anything (lower = floatier)
 const BODY_DROP = 0.4;     // how far (m) your body sits lower than your real height. Bigger = easier to reach the floor, you feel shorter
-const GROUND_Y = -BODY_DROP; // the rig's resting height in VR
 const MAX_SPEED = 8;       // m/s cap so you can't fling yourself through the map
 const GROUND_FRICTION = 8; // slows you down when you slide along the floor with no hands touching
+const WATER_GRIP = 0.6;    // how much of each hand stroke turns into swimming (per hand)
+const WATER_DRAG = 3.0;    // water slows you down quickly
+const WATER_SINK = 0.8;    // you sink slowly when you stop swimming
 
-// ---------- Collision world (the room + solid props) ----------
+// ---------- Collision worlds (the lobby, and each map) ----------
 const COLLIDERS = [];
 const addCollider = (x0, y0, z0, x1, y1, z1) => COLLIDERS.push(new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)));
 addCollider(-5.15, 0, -5.85, -2.45, 0.96, -4.95);   // left bench
@@ -501,16 +540,20 @@ addCollider(-5.78, 0, -1.0, -4.92, 0.84, 1.0);      // computer desk
 addCollider(-5.75, 0, -4.35, -4.25, 2.8, -2.85);    // tank A
 addCollider(4.25, 0, -4.35, 5.75, 2.8, -2.85);      // tank B
 const WALL = ROOM.w / 2 - 0.1;                       // inside face of the walls
+// A world says where the floor is, what is solid, and where the water is. The Forest (forest.js) has the same shape.
+const lobbyWorld = { name: 'Lobby', bounds: { minX: -WALL, maxX: WALL, minZ: -WALL, maxZ: WALL, ceiling: ROOM.h }, groundY: () => 0, colliders: COLLIDERS, revolved: [], water: null, fog: null, sky: 0x0a0e13 };
+let world = lobbyWorld;
+const groundRigY = () => world.groundY(rig.position.x, rig.position.z) - BODY_DROP; // where your body rests
 
-const _cp = new THREE.Vector3();
-// Tests a sphere against the room and props. If it overlaps, `out` becomes the push that moves it clear; returns true.
+const _cp = new THREE.Vector3(), _cr = {};
+// Tests a sphere against the floor, walls and props. If it overlaps, `out` becomes the push that moves it clear; returns true.
 function collide(c, r, out) {
   out.set(0, 0, 0); let hit = false;
-  const lo = -WALL + r, hi = WALL - r;
-  if (c.y < r) { out.y += r - c.y; hit = true; } else if (c.y > ROOM.h - r) { out.y += ROOM.h - r - c.y; hit = true; }
-  if (c.x < lo) { out.x += lo - c.x; hit = true; } else if (c.x > hi) { out.x += hi - c.x; hit = true; }
-  if (c.z < lo) { out.z += lo - c.z; hit = true; } else if (c.z > hi) { out.z += hi - c.z; hit = true; }
-  for (const b of COLLIDERS) {
+  const B = world.bounds, gy = world.groundY(c.x, c.z);
+  if (c.y < gy + r) { out.y += gy + r - c.y; hit = true; } else if (c.y > B.ceiling - r) { out.y += B.ceiling - r - c.y; hit = true; }
+  if (c.x < B.minX + r) { out.x += B.minX + r - c.x; hit = true; } else if (c.x > B.maxX - r) { out.x += B.maxX - r - c.x; hit = true; }
+  if (c.z < B.minZ + r) { out.z += B.minZ + r - c.z; hit = true; } else if (c.z > B.maxZ - r) { out.z += B.maxZ - r - c.z; hit = true; }
+  for (const b of world.colliders) {
     b.clampPoint(c, _cp);
     const dx = c.x - _cp.x, dy = c.y - _cp.y, dz = c.z - _cp.z, d2 = dx * dx + dy * dy + dz * dz;
     if (d2 >= r * r) continue;
@@ -521,6 +564,15 @@ function collide(c, r, out) {
       out.x += f[1] * (f[0] + r); out.y += f[2] * (f[0] + r); out.z += f[3] * (f[0] + r);
     }
   }
+  for (const rc of world.revolved) { // trunks and cones: shapes spun around an upright center line
+    const dx = c.x - rc.x, dz = c.z - rc.z, d = Math.hypot(dx, dz);
+    if (d > rc.rmax + r || c.y > rc.ymax + r || c.y < rc.ymin - r) continue;
+    const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0;
+    for (const poly of rc.polys) {
+      const p = pushOutOfPoly(poly, d, c.y, r, _cr);
+      if (p) { out.x += ux * p[0]; out.z += uz * p[0]; out.y += p[1]; hit = true; }
+    }
+  }
   return hit;
 }
 
@@ -528,6 +580,16 @@ function collide(c, r, out) {
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _fwd = new THREE.Vector3(), _right = new THREE.Vector3();
 const vel = new THREE.Vector3();
 const _virt = new THREE.Vector3(), _hw = new THREE.Vector3(), _hd = new THREE.Vector3(), _push = new THREE.Vector3(), _nrm = new THREE.Vector3(), _acc = new THREE.Vector3(), _v2 = new THREE.Vector3();
+const _swim = new THREE.Vector3(), _head = new THREE.Vector3();
+
+// Sky, fog and the underwater look, depending on the map you are in and whether your head is under water.
+let underwater = false;
+function applyAtmosphere() {
+  if (underwater) { scene.fog = new THREE.Fog(0x174a63, 0.2, 9); scene.background.setHex(0x174a63); }
+  else if (world.fog) { scene.fog = new THREE.Fog(world.fog.color, world.fog.near, world.fog.far); scene.background.setHex(world.sky); }
+  else { scene.fog = null; scene.background.setHex(world.sky); }
+}
+function setUnderwater(on) { if (on !== underwater) { underwater = on; applyAtmosphere(); } }
 
 function turnRig(angle) { // turn around the player's head, not the rig origin
   camera.getWorldPosition(_a); _b.copy(_a);
@@ -538,9 +600,12 @@ function headForward() { camera.getWorldDirection(_fwd); _fwd.y = 0; _fwd.normal
 
 // Gorilla-Tag-style locomotion:
 // a hand touching a surface "grabs" it, so moving the hand one way moves your body the other way.
-// When no hand touches anything you keep your momentum and fall with gravity.
+// Under water your hand strokes push you instead. In the air you keep your momentum and fall with gravity.
 function locomotion(dt) {
-  _acc.set(0, 0, 0); let touching = 0;
+  _acc.set(0, 0, 0); _swim.set(0, 0, 0); let touching = 0, stroking = 0;
+  _head.copy(camera.position).applyQuaternion(rig.quaternion).add(rig.position);
+  const swimming = !!world.water && world.water.contains(_head.x, _head.y, _head.z); // is your head under water?
+  setUnderwater(swimming);
   for (const h of hands) {
     h.touching = false;
     if (!h.grip.visible) { h.hasLast = false; h.mesh.visible = false; continue; }
@@ -557,23 +622,33 @@ function locomotion(dt) {
       // sliding along the surface drags your body the opposite way; pressing into it pushes you out of it
       _v2.copy(_hd).addScaledVector(_nrm, -_hd.dot(_nrm)).negate().add(_push);
       _acc.add(_v2);
+    } else if (swimming && world.water.contains(_hw.x, _hw.y, _hw.z)) { // a hand pulling through water pushes you the other way
+      _swim.addScaledVector(_hd, -WATER_GRIP); stroking++;
     }
     h.mesh.material.color.setHex(h.touching ? 0x44ffaa : h.baseColor);
     if (h.touching && !h.wasTouching) pulse(h, 0.25, 30);
     h.wasTouching = h.touching;
   }
+  const floorY = groundRigY();
   if (touching) {
     _acc.divideScalar(touching);
     rig.position.add(_acc);
     _v2.copy(_acc).divideScalar(Math.max(dt, 0.001));
     vel.lerp(_v2, 1 - Math.exp(-dt * 40)); // smoothed, so letting go flings you the way you were pushing
+  } else if (swimming) {
+    if (stroking) {
+      rig.position.add(_swim);
+      _v2.copy(_swim).divideScalar(Math.max(dt, 0.001));
+      vel.lerp(_v2, 1 - Math.exp(-dt * 10));
+    } else { vel.y -= WATER_SINK * dt; rig.position.addScaledVector(vel, dt); }
+    vel.multiplyScalar(Math.exp(-WATER_DRAG * dt));
   } else {
     vel.y -= GRAVITY * dt;
-    if (rig.position.y <= GROUND_Y + 0.001) { const f = Math.exp(-GROUND_FRICTION * dt); vel.x *= f; vel.z *= f; }
+    if (rig.position.y <= floorY + 0.001) { const f = Math.exp(-GROUND_FRICTION * dt); vel.x *= f; vel.z *= f; }
     rig.position.addScaledVector(vel, dt);
   }
   if (vel.length() > MAX_SPEED) vel.setLength(MAX_SPEED);
-  if (rig.position.y < GROUND_Y) { rig.position.y = GROUND_Y; if (vel.y < 0) vel.y = 0; }
+  if (rig.position.y < floorY) { rig.position.y = floorY; if (vel.y < 0) vel.y = 0; }
   // keep your head out of walls and props
   _hw.copy(camera.position).applyQuaternion(rig.quaternion).add(rig.position);
   if (collide(_hw, 0.15, _push)) {
@@ -610,14 +685,14 @@ function makeTag(name) {
 }
 function addRemote(p) {
   if (remotes.has(p.id)) return;
-  const mat = std(new THREE.Color().setHSL((parseInt(p.id, 10) * 0.137) % 1, 0.6, 0.55), { roughness: 0.9 });
+  const base = new THREE.Color().setHSL((parseInt(p.id, 10) * 0.137) % 1, 0.6, 0.55), mat = std(base.clone(), { roughness: 0.9 });
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), mat);
   const nose = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.08), std(0x222222)); nose.position.set(0, -0.02, -0.15); head.add(nose);
   const tag = makeTag(p.name); tag.position.y = 0.32; head.add(tag);
   const hl = new THREE.Mesh(new THREE.SphereGeometry(HAND_RADIUS, 12, 10), mat), hr = hl.clone();
   head.visible = hl.visible = hr.visible = false; // hidden until their first position arrives
   scene.add(head, hl, hr);
-  remotes.set(p.id, { name: p.name, head, hl, hr, tgt: null });
+  remotes.set(p.id, { name: p.name, head, hl, hr, mat, base, tgt: null });
 }
 function removeRemote(id) {
   const r = remotes.get(id); if (!r) return;
@@ -652,12 +727,14 @@ function sendMyState() { // head position, which way you face, and both hands
   net.sendState(out.map((v) => Math.round(v * 100) / 100));
 }
 function onNetEvent(ev) {
-  if (ev.t === 'peer_join') addRemote(ev);
-  else if (ev.t === 'peer_leave') removeRemote(ev.id);
+  if (ev.t === 'peer_join') { addRemote(ev); refreshInfectionLooks(); }
+  else if (ev.t === 'peer_leave') { removeRemote(ev.id); if (game) { game.ids.delete(ev.id); game.infected.delete(ev.id); hud.redraw(); } }
   else if (ev.t === 'state') { const r = remotes.get(ev.id); if (r) setRemoteTarget(r, ev.s); return; }
-  else if ((ev.t === 'closed' || ev.t === 'kicked') && currentRoom) {
-    currentRoom = null; clearRemotes(); compMsg = ev.t === 'kicked' ? 'signed in somewhere else' : 'lost connection';
-  }
+  else if (ev.t === 'lobby') { if (currentRoom) { applyLobbyInfo(ev); if (ev.reset) returnToLobby(); } }
+  else if (ev.t === 'start') startGame(ev);
+  else if (ev.t === 'infected') markInfected(ev);
+  else if (ev.t === 'end') endGame(ev);
+  else if ((ev.t === 'closed' || ev.t === 'kicked') && currentRoom) leaveRoomLocal(ev.t === 'kicked' ? 'signed in somewhere else' : 'lost connection');
   if (compPage === 'room' || compPage === 'menu') screen.redraw();
 }
 // On startup, connect (this also wakes a sleeping free server) and sync the locked name with the server.
@@ -669,9 +746,94 @@ function onNetEvent(ev) {
   screen.redraw();
 })();
 
+// ---------- The infection game ----------
+// The server runs the game: it picks who is infected, checks tags, and ends it when everyone is infected or after 5 minutes.
+const INFECTED_COLOR = new THREE.Color(0xd32f2f);
+const MAP_BUILT = { Forest: true };   // maps that exist so far; any other winner plays the Forest for now
+let hudSec = -1;
+const hud = makePanel(0.7, 0.2, 512, (g, w, h) => {
+  g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(0, 0, w, h);
+  if (!game) return;
+  g.textAlign = 'center';
+  const me = game.infected.has(net.id), left = Math.max(0, Math.ceil((game.endsAt - performance.now()) / 1000));
+  const healthy = [...game.ids].filter((id) => !game.infected.has(id)).length;
+  if (game.over) {
+    g.fillStyle = '#ffe082'; g.font = 'bold 44px sans-serif'; g.fillText(game.result, w / 2, 70);
+    g.fillStyle = '#fff'; g.font = '30px sans-serif'; g.fillText('returning to the lobby...', w / 2, 115);
+  } else {
+    g.fillStyle = me ? '#ff8a80' : '#9fe8c0'; g.font = 'bold 48px sans-serif'; g.fillText(me ? 'INFECTED: tag others!' : 'HEALTHY: run!', w / 2, 58);
+    g.fillStyle = '#fff'; g.font = 'bold 32px sans-serif';
+    g.fillText(`${healthy} healthy   ${game.infected.size} infected   ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`, w / 2, 104);
+    if (game.note) { g.fillStyle = '#ffe082'; g.font = '24px sans-serif'; g.fillText(game.note, w / 2, 136); }
+  }
+});
+hud.mesh.material.depthTest = false; hud.mesh.renderOrder = 999; hud.mesh.position.set(0, 0.3, -0.9); hud.mesh.visible = false;
+camera.add(hud.mesh); // stays in front of you
+
+function refreshInfectionLooks() { // infected players (and your own hands) turn red
+  const me = !!game && game.infected.has(net.id);
+  for (const h of hands) h.baseColor = me ? 0xd32f2f : HAND_COLORS[colorIdx][1];
+  for (const [id, r] of remotes) r.mat.color.copy(game && game.infected.has(id) ? INFECTED_COLOR : r.base);
+}
+function teleport(x, z, face) {
+  rig.position.set(x, world.groundY(x, z) - BODY_DROP, z); vel.set(0, 0, 0);
+  if (face) { rig.rotation.y = Math.atan2(-(face.x - x), -(face.z - z)); yaw = rig.rotation.y; }
+  for (const h of hands) h.hasLast = false;
+  lastSend = 0;
+}
+function startGame(ev) {
+  if (!currentRoom) return;
+  roomInfo = { ...(roomInfo || {}), phase: 'playing', at: performance.now() };
+  slotPanels.forEach((p) => p.redraw()); lastSecond = -1;
+  if (!ev.players.includes(net.id)) return;               // you joined late: wait in the lobby for the next round
+  ensureForest(); forest.group.visible = true;
+  world = forest.world; applyAtmosphere();
+  const spot = forest.spawns[ev.players.indexOf(net.id) % forest.spawns.length];
+  teleport(spot.x, spot.z, forest.center);
+  game = {
+    map: MAP_BUILT[ev.map] ? ev.map : 'Forest', ids: new Set(ev.players), infected: new Set(ev.infected), over: false, result: '',
+    endsAt: performance.now() + ev.secs * 1000, lastTry: new Map(), note: MAP_BUILT[ev.map] ? '' : `${ev.map} is not built yet, playing Forest`,
+  };
+  hud.mesh.visible = true; hudSec = -1; refreshInfectionLooks(); hud.redraw();
+  if (game.infected.has(net.id)) for (const h of hands) pulse(h, 1, 300);
+}
+function markInfected(ev) {
+  if (!game) return;
+  game.infected.add(ev.id); refreshInfectionLooks(); hud.redraw();
+  if (ev.id === net.id) for (const h of hands) pulse(h, 1, 300);
+}
+function endGame(ev) {
+  if (roomInfo) { roomInfo.phase = 'ended'; lastSecond = -1; }
+  if (!game) return;
+  game.over = true;
+  game.result = ev.winner === 'survivors' ? 'TIME UP: SURVIVORS WIN!' : ev.winner === 'infected' ? 'EVERYONE IS INFECTED!' : 'GAME OVER';
+  hud.redraw();
+}
+function returnToLobby() {
+  if (!game) return;
+  game = null; hud.mesh.visible = false;
+  world = lobbyWorld; applyAtmosphere(); if (forest) forest.group.visible = false;
+  teleport((Math.random() - 0.5) * 3, 3.5, { x: 0, z: 0 });
+  refreshInfectionLooks();
+}
+// If you are infected, touching a healthy player with a hand tags them (the server double-checks).
+function checkTags(now) {
+  if (game.over || !game.infected.has(net.id)) return;
+  const tryTag = (id, p, r) => {
+    if (p.distanceTo(r.head.position) < 0.45 || p.distanceTo(r.hl.position) < 0.3 || p.distanceTo(r.hr.position) < 0.3) {
+      if (now - (game.lastTry.get(id) || 0) > 400) { game.lastTry.set(id, now); net.send({ t: 'tag', target: id }); }
+    }
+  };
+  for (const [id, r] of remotes) {
+    if (!r.tgt || !game.ids.has(id) || game.infected.has(id)) continue;
+    if (renderer.xr.isPresenting) { for (const h of hands) if (h.mesh.visible) { h.mesh.getWorldPosition(_hv); tryTag(id, _hv, r); } }
+    else { camera.getWorldPosition(_hv); if (_hv.distanceTo(r.head.position) < 1.0) tryTag(id, _hv, { head: r.head, hl: r.head, hr: r.head }); }
+  }
+}
+
 // Entering VR drops your body by BODY_DROP; leaving VR restores the normal desktop height.
-renderer.xr.addEventListener('sessionstart', () => { rig.position.y = GROUND_Y; vel.set(0, 0, 0); });
-renderer.xr.addEventListener('sessionend', () => { rig.position.y = 0; });
+renderer.xr.addEventListener('sessionstart', () => { rig.position.y = groundRigY(); vel.set(0, 0, 0); });
+renderer.xr.addEventListener('sessionend', () => { rig.position.y = world.groundY(rig.position.x, rig.position.z); });
 
 // ---------- Main loop ----------
 const clock = new THREE.Clock(), _pos = new THREE.Vector3(), _dir = new THREE.Vector3(), _q = new THREE.Quaternion(), _d = new THREE.Vector3();
@@ -680,8 +842,8 @@ renderer.setAnimationLoop((time) => {
 
   // round timer + status bar (once per second)
   const now = performance.now();
-  if (now >= roundEndsAt) startNewRound(now);
-  const sec = Math.ceil((roundEndsAt - now) / 1000);
+  if (!currentRoom && now >= roundEndsAt) startNewRound(now);
+  const sec = currentRoom ? (roomInfo && roomInfo.secs != null ? Math.ceil(roomInfo.secs - (now - roomInfo.at) / 1000) : -1) : Math.ceil((roundEndsAt - now) / 1000);
   if (sec !== lastSecond) { lastSecond = sec; statusBar.redraw(); }
   const blink = Math.floor(t * 2) % 2 === 0;
   if (blink !== cursorOn) { cursorOn = blink; screen.redraw(); }
@@ -736,14 +898,15 @@ renderer.setAnimationLoop((time) => {
     locomotion(dt);
   } else {
     // desktop preview: WASD + drag to look
-    rig.position.y = 0;
+    rig.position.y = world.groundY(rig.position.x, rig.position.z);
     rig.rotation.y = yaw; camera.rotation.x = pitch;
     headForward();
     const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
     rig.position.addScaledVector(_fwd, f * 2.5 * dt).addScaledVector(_right, s * 2.5 * dt);
   }
-  if (!renderer.xr.isPresenting) { rig.position.x = THREE.MathUtils.clamp(rig.position.x, -5.3, 5.3); rig.position.z = THREE.MathUtils.clamp(rig.position.z, -5.3, 5.3); }
+  if (!renderer.xr.isPresenting) { const B = world.bounds; rig.position.x = THREE.MathUtils.clamp(rig.position.x, B.minX + 0.4, B.maxX - 0.4); rig.position.z = THREE.MathUtils.clamp(rig.position.z, B.minZ + 0.4, B.maxZ - 0.4); }
+  if (game) { checkTags(now); const hs = Math.ceil((game.endsAt - now) / 1000); if (hs !== hudSec) { hudSec = hs; hud.redraw(); } }
   updateRemotes(dt);
   if (currentRoom && now - lastSend > 66) { lastSend = now; sendMyState(); }
   renderer.render(scene, camera);
