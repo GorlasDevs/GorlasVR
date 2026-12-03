@@ -95,6 +95,74 @@ const spam = player(T(400));
 for (let i = 0; i < 70; i++) lobby.handle(spam.c, JSON.stringify({ t: 'leave' }));
 assert.ok(spam.sock.closed);
 
+// ---------- the infection game ----------
+{
+  const named = (n, tok) => { const p = player(T(tok), '5.5.' + tok + '.1'); p.say({ t: 'claim', name: n }); return p; };
+  const p1 = named('ALPHA', 500), p2 = named('BRAVO', 501), p3 = named('CHARLIE', 502);
+  p1.say({ t: 'private', code: '7777' });
+  assert.strictEqual(p1.last('joined').phase, 'lobby');
+  assert.strictEqual(p1.last('joined').lobby.secs, null, 'one player: no countdown yet');
+  p2.say({ t: 'private', code: '7777' });
+  assert.strictEqual(p2.last('lobby').secs, 30, 'countdown starts with two players');
+  p1.say({ t: 'vote', slot: 1 }); p2.say({ t: 'vote', slot: 1 });
+  assert.deepStrictEqual(p1.last('lobby').counts, [0, 2, 0]);
+  const offered = p1.last('lobby').offered;
+
+  clock += 31000; lobby.tick();
+  const start = p1.last('start');
+  assert.strictEqual(start.map, offered[1], 'the voted map is played');
+  assert.strictEqual(start.infected.length, 1);
+  assert.deepStrictEqual([...start.players].sort(), [p1.c.id, p2.c.id].sort());
+  assert.strictEqual(start.secs, 300);
+  const [tagger, victim] = start.infected[0] === p1.c.id ? [p1, p2] : [p2, p1];
+
+  // tagging needs both players to be close together
+  const near = [0, 0, 0, 0, 0.2, 1, 0, -0.2, 1, 0], far = [50, 0, 50, 0, 50, 1, 50, 50, 1, 50];
+  tagger.say({ t: 'state', s: near }); victim.say({ t: 'state', s: far });
+  tagger.say({ t: 'tag', target: victim.c.id });
+  assert.strictEqual(victim.last('infected'), undefined, 'too far away to tag');
+  victim.say({ t: 'state', s: near });
+  victim.say({ t: 'tag', target: tagger.c.id });
+  assert.strictEqual(tagger.last('infected'), undefined, 'healthy players cannot tag');
+
+  // a late joiner waits in the lobby while the game is running
+  p3.say({ t: 'private', code: '7777' });
+  assert.strictEqual(p3.last('joined').phase, 'playing');
+  assert.deepStrictEqual(p3.last('joined').game.infected, start.infected);
+  p3.say({ t: 'state', s: near }); p3.say({ t: 'tag', target: victim.c.id });
+  assert.strictEqual(victim.last('infected'), undefined, 'spectators cannot tag');
+
+  clock += 400;
+  tagger.say({ t: 'tag', target: victim.c.id });
+  const inf = victim.last('infected');
+  assert.strictEqual(inf.id, victim.c.id); assert.strictEqual(inf.healthy, 0);
+  assert.strictEqual(tagger.last('end').reason, 'everyone infected');
+  assert.strictEqual(tagger.last('end').winner, 'infected');
+
+  // after the result screen, everyone returns to the lobby with fresh choices and no votes
+  clock += 6100; lobby.tick();
+  const back = p1.last('lobby');
+  assert.strictEqual(back.reset, true); assert.deepStrictEqual(back.counts, [0, 0, 0]);
+  assert.ok(back.secs !== null, 'countdown restarts because 3 players are in the room');
+
+  // a game that nobody wins ends after 5 minutes
+  clock += 31000; lobby.tick();
+  assert.ok(p1.last('start'));
+  clock += 299000; lobby.tick();
+  assert.strictEqual(p1.inbox.filter((m) => m.t === 'end').length, 1, 'not over yet at 4:59');
+  clock += 2000; lobby.tick();
+  const lastEnd = [...p1.inbox].reverse().find((m) => m.t === 'end');
+  assert.strictEqual(lastEnd.reason, 'time'); assert.strictEqual(lastEnd.winner, 'survivors');
+
+  // when the only infected player leaves, someone else is infected so the game can continue
+  clock += 6100; lobby.tick(); clock += 31000; lobby.tick();
+  const s2 = p1.last('start');
+  const bad = [p1, p2, p3].find((p) => s2.infected.includes(p.c.id));
+  lobby.disconnect(bad.c);
+  const survivors = [p1, p2, p3].filter((p) => p !== bad);
+  assert.ok(survivors.some((p) => p.last('infected')), 'a replacement infected player was chosen');
+}
+
 // disconnecting empties rooms
 lobby.disconnect(c3.c);
 console.log('all tests passed', lobby.stats());
