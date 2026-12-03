@@ -187,40 +187,94 @@ box(1.2, 0.75, 0.06, std(0x111111), 0, 1.45, -0.12, computer);                  
 const HAND_COLORS = [['BROWN', 0x3a2d24], ['GREEN', 0x2e7d32], ['BLUE', 0x1e88e5], ['RED', 0xe53935], ['PURPLE', 0x8e24aa], ['ORANGE', 0xfb8c00]];
 const TURN_MODES = ['SNAP', 'SMOOTH', 'OFF'];
 let colorIdx = 0, turnIdx = 0, compPage = 'menu', compHover = '', cursorOn = true;
-const guestName = 'GORILLA' + Math.floor(1000 + Math.random() * 9000);
 
-// Button rectangles in screen pixels (the screen canvas is 1024 x 605)
+// ---------- Player name (set once, then locked) ----------
+const NAME_KEY = 'gorlas.playerName';
+const NAME_MIN = 3, NAME_MAX = 12;
+const RESERVED_NAMES = ['GORLAS', 'ADMIN', 'MOD', 'MODERATOR', 'OWNER', 'STAFF', 'SYSTEM', 'GUEST'];
+let playerName = null, nameDraft = '', nameMsg = '';
+try { playerName = localStorage.getItem(NAME_KEY); } catch (e) {}
+
+function checkName(n) { // returns an error message, or '' if the name is fine
+  if (n.length < NAME_MIN) return `at least ${NAME_MIN} characters`;
+  if (!/^[A-Z0-9]+$/.test(n)) return 'letters and numbers only';
+  if (RESERVED_NAMES.includes(n)) return 'that name is reserved';
+  return '';
+}
+// Claims a name for this player. Right now this can only check THIS device. Once the online server exists,
+// replace the body with a server request that fails when anyone else already owns the name.
+function claimName(n) {
+  if (playerName) return { ok: false, error: 'name is already locked' };
+  const err = checkName(n); if (err) return { ok: false, error: err };
+  playerName = n;
+  try { localStorage.setItem(NAME_KEY, n); } catch (e) { return { ok: true, error: 'could not save on this browser' }; }
+  return { ok: true, error: '' };
+}
+
+// ---------- Computer screen: buttons are rebuilt from the current page ----------
+const KEY_ROWS = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
+function keyRow(items, y) {
+  const total = items.reduce((t, i) => t + i.w, 0) + (items.length - 1) * 6;
+  let x = (1024 - total) / 2;
+  return items.map((i) => { const r = { id: i.id, label: i.label, x, y, w: i.w, h: 60, small: true }; x += i.w + 6; return r; });
+}
 function compButtons() {
-  if (compPage !== 'menu') return [{ id: 'back', x: 312, y: 470, w: 400, h: 100 }];
+  const back = (y, h) => ({ id: 'back', label: 'BACK', x: 312, y, w: 400, h, small: true });
+  if (compPage === 'room') return [back(470, 100)];
+  if (compPage === 'confirm') return [
+    { id: 'confirm', label: 'CONFIRM', x: 90, y: 470, w: 400, h: 100, small: true },
+    { id: 'cancel', label: 'CANCEL', x: 534, y: 470, w: 400, h: 100, small: true }];
+  if (compPage === 'account') {
+    if (playerName) return [back(470, 100)];
+    const keys = [];
+    KEY_ROWS.forEach((row, ri) => {
+      const items = [...row].map((c) => ({ id: 'k:' + c, label: c, w: 92 }));
+      if (ri === 3) items.push({ id: 'del', label: 'DEL', w: 140 }, { id: 'ok', label: 'OK', w: 140 });
+      keys.push(...keyRow(items, 212 + ri * 68));
+    });
+    return [...keys, back(505, 80)];
+  }
   return [
-    { id: 'room', x: 40, y: 150, w: 450, h: 190 }, { id: 'account', x: 534, y: 150, w: 450, h: 190 },
-    { id: 'color', x: 40, y: 370, w: 450, h: 190 }, { id: 'turn', x: 534, y: 370, w: 450, h: 190 },
-  ];
+    { id: 'room', label: 'ROOM', sub: 'not in a room', x: 40, y: 150, w: 450, h: 190 },
+    { id: 'account', label: 'ACCOUNT', sub: playerName || 'set your name', x: 534, y: 150, w: 450, h: 190 },
+    { id: 'color', label: 'COLOR', sub: HAND_COLORS[colorIdx][0], x: 40, y: 370, w: 450, h: 190 },
+    { id: 'turn', label: 'TURN', sub: TURN_MODES[turnIdx], x: 534, y: 370, w: 450, h: 190 }];
 }
 const screen = makePanel(1.1, 0.65, 1024, (g, w, h) => {
   g.fillStyle = '#04120c'; g.fillRect(0, 0, w, h);
   g.fillStyle = '#44ffaa'; g.font = 'bold 56px monospace'; g.textAlign = 'left';
   g.fillText('GORLAS TERMINAL' + (cursorOn ? '_' : ''), 40, 95);
   g.fillRect(40, 112, w - 80, 4);
+  if (nameMsg) { g.fillStyle = '#ff8a80'; g.font = 'bold 28px sans-serif'; g.textAlign = 'right'; g.fillText(nameMsg, w - 40, 92); }
   g.textAlign = 'center';
-  const sub = { room: 'not in a room', account: guestName, color: HAND_COLORS[colorIdx][0], turn: TURN_MODES[turnIdx] };
-  const label = { room: 'ROOM', account: 'ACCOUNT', color: 'COLOR', turn: 'TURN', back: 'BACK' };
   if (compPage === 'room') {
-    g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif'; g.fillText('ROOM', w / 2, 220);
+    g.fillStyle = '#fff'; g.font = 'bold 64px sans-serif'; g.fillText('ROOM', w / 2, 220);
     g.font = '40px sans-serif'; g.fillStyle = '#a8d8c0'; g.fillText('You are not in a room.', w / 2, 300); g.fillText('Room codes arrive with online servers.', w / 2, 360);
+  } else if (compPage === 'confirm') {
+    g.fillStyle = '#a8d8c0'; g.font = '40px sans-serif'; g.fillText('Your name will be', w / 2, 190);
+    g.fillStyle = '#fff'; g.font = 'bold 100px sans-serif'; g.fillText(nameDraft, w / 2, 300);
+    g.fillStyle = '#ffe082'; g.font = 'bold 40px sans-serif'; g.fillText('You can NEVER change it again.', w / 2, 380);
+    g.fillStyle = '#a8d8c0'; g.font = '34px sans-serif'; g.fillText('Is this the name you want?', w / 2, 430);
+  } else if (compPage === 'account' && playerName) {
+    g.fillStyle = '#a8d8c0'; g.font = '40px sans-serif'; g.fillText('Your name', w / 2, 190);
+    g.fillStyle = '#fff'; g.font = 'bold 100px sans-serif'; g.fillText(playerName, w / 2, 300);
+    g.fillStyle = '#ffe082'; g.font = '38px sans-serif'; g.fillText('Locked. Names cannot be changed.', w / 2, 380);
   } else if (compPage === 'account') {
-    g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif'; g.fillText('ACCOUNT', w / 2, 220);
-    g.font = '40px sans-serif'; g.fillStyle = '#a8d8c0'; g.fillText('Name: ' + guestName, w / 2, 300); g.fillText('Sign-in is coming soon.', w / 2, 360);
+    g.fillStyle = '#0a2218'; g.fillRect(22, 128, 980, 68); g.strokeStyle = '#44ffaa'; g.lineWidth = 3; g.strokeRect(22, 128, 980, 68);
+    g.textAlign = 'left'; g.fillStyle = nameDraft ? '#fff' : '#5c8a74'; g.font = 'bold 46px monospace';
+    g.fillText(nameDraft ? nameDraft + (cursorOn ? '_' : '') : 'type your name', 40, 177);
+    g.textAlign = 'right'; g.fillStyle = '#5c8a74'; g.font = '26px sans-serif'; g.fillText(`${NAME_MIN}-${NAME_MAX} letters/numbers`, 990, 177);
+    g.textAlign = 'center';
   }
   for (const b of compButtons()) {
     const hov = compHover === b.id;
     g.fillStyle = hov ? '#1c6b4c' : '#0f3a2a'; g.fillRect(b.x, b.y, b.w, b.h);
-    g.strokeStyle = hov ? '#ffffff' : '#44ffaa'; g.lineWidth = 6; g.strokeRect(b.x + 3, b.y + 3, b.w - 6, b.h - 6);
-    g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif';
-    g.fillText(label[b.id], b.x + b.w / 2, b.y + (b.id === 'back' ? 68 : 88));
-    if (b.id !== 'back') {
-      g.font = 'bold 36px sans-serif'; g.fillStyle = '#9fe8c0';
-      g.fillText(sub[b.id], b.x + b.w / 2, b.y + 145);
+    g.strokeStyle = hov ? '#ffffff' : '#44ffaa'; g.lineWidth = 5; g.strokeRect(b.x + 2.5, b.y + 2.5, b.w - 5, b.h - 5);
+    g.fillStyle = '#ffffff';
+    if (b.small) { g.font = 'bold 38px sans-serif'; g.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 13); }
+    else {
+      g.font = 'bold 64px sans-serif'; g.fillText(b.label, b.x + b.w / 2, b.y + 88);
+      g.font = 'bold 36px sans-serif'; g.fillStyle = '#9fe8c0'; g.fillText(b.sub, b.x + b.w / 2, b.y + 145);
       if (b.id === 'color') { g.fillStyle = '#' + HAND_COLORS[colorIdx][1].toString(16).padStart(6, '0'); g.fillRect(b.x + b.w - 70, b.y + 20, 44, 44); g.strokeStyle = '#fff'; g.lineWidth = 3; g.strokeRect(b.x + b.w - 70, b.y + 20, 44, 44); }
     }
   }
@@ -235,7 +289,13 @@ function computerButtonAt(uv) {
 }
 function setCompHover(id) { if (id !== compHover) { compHover = id; screen.redraw(); } }
 function pressComputer(id) {
-  if (id === 'room' || id === 'account') compPage = id;
+  nameMsg = '';
+  if (id.startsWith('k:')) { if (nameDraft.length < NAME_MAX) nameDraft += id.slice(2); }
+  else if (id === 'del') nameDraft = nameDraft.slice(0, -1);
+  else if (id === 'ok') { const err = checkName(nameDraft); if (err) nameMsg = err; else compPage = 'confirm'; }
+  else if (id === 'confirm') { const r = claimName(nameDraft); compPage = 'account'; nameMsg = r.error; }
+  else if (id === 'cancel') compPage = 'account';
+  else if (id === 'room' || id === 'account') compPage = id;
   else if (id === 'back') compPage = 'menu';
   else if (id === 'color') { colorIdx = (colorIdx + 1) % HAND_COLORS.length; for (const h of hands) h.baseColor = HAND_COLORS[colorIdx][1]; }
   else if (id === 'turn') turnIdx = (turnIdx + 1) % TURN_MODES.length;
