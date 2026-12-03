@@ -1,10 +1,6 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
-// =====================================================================
-// Gorlas lobby: laboratory room with computer, message of the day, map voting
-// =====================================================================
-
 // ---------- Renderer / scene / rig ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -107,7 +103,7 @@ const sign = makePanel(4.4, 0.7, 1024, (g, w, h) => {
   g.fillStyle = '#0b1218'; g.fillRect(0, 0, w, h);
   g.strokeStyle = '#44ffaa'; g.lineWidth = 8; g.strokeRect(8, 8, w - 16, h - 16);
   g.fillStyle = '#44ffaa'; g.textAlign = 'center'; g.font = 'bold 110px sans-serif';
-  g.fillText('GORLAS LABORATORY', w / 2, h / 2 + 38);
+  g.fillText('GORLAS LOBBY', w / 2, h / 2 + 38);
 });
 sign.mesh.position.set(0, 3.45, -ROOM.d / 2 + 0.13); scene.add(sign.mesh);
 
