@@ -220,7 +220,7 @@ fetch('./motd.txt?v=' + Date.now()).then((r) => (r.ok ? r.text() : Promise.rejec
   .then((t) => { const [first, ...rest] = t.trim().split('\n'); motdDate = first; motdText = rest.join('\n').trim() || motdText; motd.redraw(); })
   .catch(() => {});
 
-// ---------- Station 3: Map voting (right wall) ----------
+// ---------- Station 3: Map voting ----------
 const ALL_MAPS = ['Forest', 'Caves', 'Monk.co', 'Canyon', 'Beach'];
 const MAP_COLORS = { Forest: ['#2e7d32', '#0f3a14'], Caves: ['#6d4c41', '#2a1c17'], 'Monk.co': ['#f9a825', '#5a3b00'], Canyon: ['#d84315', '#4a1608'], Beach: ['#29b6f6', '#0b3a52'] };
 const MAPS_PER_ROUND = 3, ROUND_SECONDS = 60; // placeholder timer; the server will drive rounds later
