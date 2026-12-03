@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { SERVER_URL } from './config.js';
+import { Net } from './net.js';
 
 // =====================================================================
 // Gorlas lobby: laboratory room with computer, message of the day, map voting
@@ -18,7 +20,7 @@ scene.background = new THREE.Color(0x0a0e13);
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 40);
 camera.position.set(0, 1.6, 0);
 const rig = new THREE.Group();           // move/turn this, not the camera
-rig.position.set(0, 0, 3.5);
+rig.position.set((Math.random() - 0.5) * 3, 0, 3.5); // random spot so players don't spawn inside each other
 rig.add(camera);
 scene.add(rig);
 
@@ -186,14 +188,23 @@ box(0.08, 0.25, 0.08, std(0x111111), 0, 0.97, -0.1, computer);                  
 box(1.2, 0.75, 0.06, std(0x111111), 0, 1.45, -0.12, computer);                   // monitor body
 const HAND_COLORS = [['BROWN', 0x3a2d24], ['GREEN', 0x2e7d32], ['BLUE', 0x1e88e5], ['RED', 0xe53935], ['PURPLE', 0x8e24aa], ['ORANGE', 0xfb8c00]];
 const TURN_MODES = ['SNAP', 'SMOOTH', 'OFF'];
-let colorIdx = 0, turnIdx = 0, compPage = 'menu', compHover = '', cursorOn = true;
+let colorIdx = 0, turnIdx = 0, compPage = 'menu', compHover = '', compMsg = '', cursorOn = true;
+
+// ---------- Online state (see net.js and the server/ folder) ----------
+const net = new Net(SERVER_URL, (ev) => onNetEvent(ev));
+let currentRoom = null;       // { code, public } while you are in a room
+let privDraft = '';           // digits typed for a private room
+let netBusy = false;          // true while waiting for the server
+let lastSend = 0;
+const remotes = new Map();    // other players: id -> avatar
 
 // ---------- Player name (set once, then locked) ----------
 const NAME_KEY = 'gorlas.playerName';
 const NAME_MIN = 3, NAME_MAX = 12;
 const RESERVED_NAMES = ['GORLAS', 'ADMIN', 'MOD', 'MODERATOR', 'OWNER', 'STAFF', 'SYSTEM', 'GUEST'];
-let playerName = null, nameDraft = '', nameMsg = '';
+let playerName = null, nameDraft = '';
 try { playerName = localStorage.getItem(NAME_KEY); } catch (e) {}
+function saveName(n) { playerName = n; try { if (n) localStorage.setItem(NAME_KEY, n); else localStorage.removeItem(NAME_KEY); } catch (e) { return false; } return true; }
 
 function checkName(n) { // returns an error message, or '' if the name is fine
   if (n.length < NAME_MIN) return `at least ${NAME_MIN} characters`;
@@ -201,14 +212,20 @@ function checkName(n) { // returns an error message, or '' if the name is fine
   if (RESERVED_NAMES.includes(n)) return 'that name is reserved';
   return '';
 }
-// Claims a name for this player. Right now this can only check THIS device. Once the online server exists,
-// replace the body with a server request that fails when anyone else already owns the name.
-function claimName(n) {
+// With a server configured, the server decides whether a name is free and remembers it for good.
+// Without one, the name is only checked on this device.
+async function claimName(n) {
   if (playerName) return { ok: false, error: 'name is already locked' };
   const err = checkName(n); if (err) return { ok: false, error: err };
-  playerName = n;
-  try { localStorage.setItem(NAME_KEY, n); } catch (e) { return { ok: true, error: 'could not save on this browser' }; }
-  return { ok: true, error: '' };
+  let final = n;
+  if (net.configured) {
+    try { await net.connect(); } catch (e) { return { ok: false, error: 'cannot reach the server' }; }
+    const r = await net.claimName(n);
+    if (!r.ok && r.name) { saveName(r.name); return { ok: false, error: 'you already own ' + r.name }; }
+    if (!r.ok) return { ok: false, error: r.error || 'could not claim that name' };
+    final = r.name || n;
+  }
+  return { ok: true, error: saveName(final) ? '' : 'could not save on this browser' };
 }
 
 // ---------- Computer screen: buttons are rebuilt from the current page ----------
@@ -220,7 +237,23 @@ function keyRow(items, y) {
 }
 function compButtons() {
   const back = (y, h) => ({ id: 'back', label: 'BACK', x: 312, y, w: 400, h, small: true });
-  if (compPage === 'room') return [back(470, 100)];
+  if (compPage === 'room') {
+    if (!net.configured || !playerName) return [back(470, 100)];
+    if (currentRoom) return [
+      { id: 'leave', label: 'LEAVE ROOM', x: 90, y: 470, w: 400, h: 100, small: true },
+      { id: 'back', label: 'BACK', x: 534, y: 470, w: 400, h: 100, small: true }];
+    return [
+      { id: 'public', label: 'PUBLIC', sub: 'rooms 1-9', x: 40, y: 200, w: 450, h: 190 },
+      { id: 'private', label: 'PRIVATE', sub: '4-digit code', x: 534, y: 200, w: 450, h: 190 },
+      back(470, 100)];
+  }
+  if (compPage === 'private') {
+    const keys = [];
+    [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['DEL', '0', 'JOIN']].forEach((row, ri) => {
+      keys.push(...keyRow(row.map((c) => ({ id: c === 'DEL' ? 'pdel' : c === 'JOIN' ? 'pjoin' : 'p:' + c, label: c, w: 170 })), 215 + ri * 68));
+    });
+    return [...keys, back(505, 80)];
+  }
   if (compPage === 'confirm') return [
     { id: 'confirm', label: 'CONFIRM', x: 90, y: 470, w: 400, h: 100, small: true },
     { id: 'cancel', label: 'CANCEL', x: 534, y: 470, w: 400, h: 100, small: true }];
@@ -235,7 +268,7 @@ function compButtons() {
     return [...keys, back(505, 80)];
   }
   return [
-    { id: 'room', label: 'ROOM', sub: 'not in a room', x: 40, y: 150, w: 450, h: 190 },
+    { id: 'room', label: 'ROOM', sub: currentRoom ? 'room ' + currentRoom.code : 'not in a room', x: 40, y: 150, w: 450, h: 190 },
     { id: 'account', label: 'ACCOUNT', sub: playerName || 'set your name', x: 534, y: 150, w: 450, h: 190 },
     { id: 'color', label: 'COLOR', sub: HAND_COLORS[colorIdx][0], x: 40, y: 370, w: 450, h: 190 },
     { id: 'turn', label: 'TURN', sub: TURN_MODES[turnIdx], x: 534, y: 370, w: 450, h: 190 }];
@@ -245,20 +278,33 @@ const screen = makePanel(1.1, 0.65, 1024, (g, w, h) => {
   g.fillStyle = '#44ffaa'; g.font = 'bold 56px monospace'; g.textAlign = 'left';
   g.fillText('GORLAS TERMINAL' + (cursorOn ? '_' : ''), 40, 95);
   g.fillRect(40, 112, w - 80, 4);
-  if (nameMsg) { g.fillStyle = '#ff8a80'; g.font = 'bold 28px sans-serif'; g.textAlign = 'right'; g.fillText(nameMsg, w - 40, 92); }
+  if (compMsg) { g.fillStyle = '#ff8a80'; g.font = 'bold 28px sans-serif'; g.textAlign = 'right'; g.fillText(compMsg, w - 40, 92); }
   g.textAlign = 'center';
+  const title = (t, y = 190) => { g.fillStyle = '#a8d8c0'; g.font = '40px sans-serif'; g.fillText(t, w / 2, y); };
+  const big = (t, y) => { g.fillStyle = '#fff'; g.font = 'bold 100px sans-serif'; g.fillText(t, w / 2, y); };
+  const note = (t, y, col = '#ffe082', px = 38) => { g.fillStyle = col; g.font = `bold ${px}px sans-serif`; g.fillText(t, w / 2, y); };
   if (compPage === 'room') {
-    g.fillStyle = '#fff'; g.font = 'bold 64px sans-serif'; g.fillText('ROOM', w / 2, 220);
-    g.font = '40px sans-serif'; g.fillStyle = '#a8d8c0'; g.fillText('You are not in a room.', w / 2, 300); g.fillText('Room codes arrive with online servers.', w / 2, 360);
+    if (!net.configured) { title('Online play is not set up yet.', 250); title('Add your server address in config.js.', 310); }
+    else if (!playerName) { title('Set your name in ACCOUNT first.', 270); }
+    else if (currentRoom) {
+      big('ROOM ' + currentRoom.code, 270);
+      const names = [playerName, ...[...remotes.values()].map((r) => r.name)];
+      note(`${names.length} player${names.length === 1 ? '' : 's'}`, 335, '#9fe8c0');
+      note(names.join(', ').slice(0, 52), 385, '#a8d8c0', 30);
+      note(currentRoom.public ? 'public room' : 'private room', 430, '#5c8a74', 30);
+    } else title('Choose a room type', 175);
+  } else if (compPage === 'private') {
+    for (let i = 0; i < 4; i++) {
+      const x = 288 + i * 116;
+      g.fillStyle = '#0a2218'; g.fillRect(x, 128, 100, 72); g.strokeStyle = '#44ffaa'; g.lineWidth = 3; g.strokeRect(x, 128, 100, 72);
+      g.fillStyle = '#fff'; g.font = 'bold 56px monospace'; g.fillText(privDraft[i] || '', x + 50, 182);
+    }
   } else if (compPage === 'confirm') {
-    g.fillStyle = '#a8d8c0'; g.font = '40px sans-serif'; g.fillText('Your name will be', w / 2, 190);
-    g.fillStyle = '#fff'; g.font = 'bold 100px sans-serif'; g.fillText(nameDraft, w / 2, 300);
-    g.fillStyle = '#ffe082'; g.font = 'bold 40px sans-serif'; g.fillText('You can NEVER change it again.', w / 2, 380);
-    g.fillStyle = '#a8d8c0'; g.font = '34px sans-serif'; g.fillText('Is this the name you want?', w / 2, 430);
+    title('Your name will be'); big(nameDraft, 300);
+    note('You can NEVER change it again.', 380, '#ffe082', 40);
+    title('Is this the name you want?', 430);
   } else if (compPage === 'account' && playerName) {
-    g.fillStyle = '#a8d8c0'; g.font = '40px sans-serif'; g.fillText('Your name', w / 2, 190);
-    g.fillStyle = '#fff'; g.font = 'bold 100px sans-serif'; g.fillText(playerName, w / 2, 300);
-    g.fillStyle = '#ffe082'; g.font = '38px sans-serif'; g.fillText('Locked. Names cannot be changed.', w / 2, 380);
+    title('Your name'); big(playerName, 300); note('Locked. Names cannot be changed.', 380);
   } else if (compPage === 'account') {
     g.fillStyle = '#0a2218'; g.fillRect(22, 128, 980, 68); g.strokeStyle = '#44ffaa'; g.lineWidth = 3; g.strokeRect(22, 128, 980, 68);
     g.textAlign = 'left'; g.fillStyle = nameDraft ? '#fff' : '#5c8a74'; g.font = 'bold 46px monospace';
@@ -288,15 +334,40 @@ function computerButtonAt(uv) {
   return b ? b.id : '';
 }
 function setCompHover(id) { if (id !== compHover) { compHover = id; screen.redraw(); } }
+
+// Runs one server request at a time; the screen shows the result when it finishes.
+function runBusy(fn) {
+  if (netBusy) return;
+  netBusy = true;
+  fn().catch(() => { compMsg = 'something went wrong'; }).finally(() => { netBusy = false; compHover = ''; screen.redraw(); });
+}
+async function joinFlow(request) {
+  compMsg = 'connecting...'; screen.redraw();
+  try { await net.connect(); } catch (e) { compMsg = 'cannot reach the server'; return; }
+  compMsg = 'joining...'; screen.redraw();
+  const r = await request();
+  if (!r.ok) { compMsg = r.error || 'could not join'; return; }
+  currentRoom = { code: r.room, public: r.public };
+  clearRemotes(); r.players.forEach(addRemote);
+  compPage = 'room'; compMsg = ''; lastSend = 0;
+}
 function pressComputer(id) {
-  nameMsg = '';
+  compMsg = '';
   if (id.startsWith('k:')) { if (nameDraft.length < NAME_MAX) nameDraft += id.slice(2); }
   else if (id === 'del') nameDraft = nameDraft.slice(0, -1);
-  else if (id === 'ok') { const err = checkName(nameDraft); if (err) nameMsg = err; else compPage = 'confirm'; }
-  else if (id === 'confirm') { const r = claimName(nameDraft); compPage = 'account'; nameMsg = r.error; }
+  else if (id === 'ok') { const err = checkName(nameDraft); if (err) compMsg = err; else compPage = 'confirm'; }
+  else if (id === 'confirm') {
+    runBusy(async () => { compMsg = 'checking name...'; screen.redraw(); const r = await claimName(nameDraft); compPage = 'account'; compMsg = r.error; });
+  }
   else if (id === 'cancel') compPage = 'account';
   else if (id === 'room' || id === 'account') compPage = id;
-  else if (id === 'back') compPage = 'menu';
+  else if (id === 'public') runBusy(() => joinFlow(() => net.joinPublic()));
+  else if (id === 'private') { privDraft = ''; compPage = 'private'; }
+  else if (id.startsWith('p:')) { if (privDraft.length < 4) privDraft += id.slice(2); }
+  else if (id === 'pdel') privDraft = privDraft.slice(0, -1);
+  else if (id === 'pjoin') { if (privDraft.length === 4) runBusy(() => joinFlow(() => net.joinPrivate(privDraft))); else compMsg = 'type 4 digits'; }
+  else if (id === 'leave') { net.leave(); currentRoom = null; clearRemotes(); }
+  else if (id === 'back') compPage = compPage === 'private' ? 'room' : 'menu';
   else if (id === 'color') { colorIdx = (colorIdx + 1) % HAND_COLORS.length; for (const h of hands) h.baseColor = HAND_COLORS[colorIdx][1]; }
   else if (id === 'turn') turnIdx = (turnIdx + 1) % TURN_MODES.length;
   compHover = ''; screen.redraw();
@@ -527,6 +598,77 @@ renderer.domElement.addEventListener('click', (e) => {
   else if (vHit) castVote(vHit.object.userData.slot);
 });
 
+// ---------- Other players ----------
+const UP = new THREE.Vector3(0, 1, 0);
+const _rt = new THREE.Vector3(), _hp = new THREE.Vector3(), _hv = new THREE.Vector3(), _hq = new THREE.Quaternion(), _he = new THREE.Euler();
+function makeTag(name) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const g = c.getContext('2d'); g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 0, 512, 128);
+  g.fillStyle = '#fff'; g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; g.fillText(name || '?', 256, 90);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); sp.scale.set(0.5, 0.125, 1); return sp;
+}
+function addRemote(p) {
+  if (remotes.has(p.id)) return;
+  const mat = std(new THREE.Color().setHSL((parseInt(p.id, 10) * 0.137) % 1, 0.6, 0.55), { roughness: 0.9 });
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), mat);
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.08), std(0x222222)); nose.position.set(0, -0.02, -0.15); head.add(nose);
+  const tag = makeTag(p.name); tag.position.y = 0.32; head.add(tag);
+  const hl = new THREE.Mesh(new THREE.SphereGeometry(HAND_RADIUS, 12, 10), mat), hr = hl.clone();
+  head.visible = hl.visible = hr.visible = false; // hidden until their first position arrives
+  scene.add(head, hl, hr);
+  remotes.set(p.id, { name: p.name, head, hl, hr, tgt: null });
+}
+function removeRemote(id) {
+  const r = remotes.get(id); if (!r) return;
+  scene.remove(r.head, r.hl, r.hr); r.head.children.forEach((c) => c.material?.map?.dispose?.());
+  remotes.delete(id);
+}
+function clearRemotes() { [...remotes.keys()].forEach(removeRemote); }
+function setRemoteTarget(r, s) {
+  if (!r.tgt) {
+    r.head.position.set(s[0], s[1], s[2]); r.head.rotation.y = s[3]; r.hl.position.set(s[4], s[5], s[6]); r.hr.position.set(s[7], s[8], s[9]);
+    r.head.visible = r.hl.visible = r.hr.visible = true;
+  }
+  r.tgt = s;
+}
+function updateRemotes(dt) {
+  const k = 1 - Math.exp(-dt * 15);
+  for (const r of remotes.values()) {
+    const t = r.tgt; if (!t) continue;
+    r.head.position.lerp(_rt.set(t[0], t[1], t[2]), k);
+    r.head.rotation.y += (((t[3] - r.head.rotation.y + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * k;
+    r.hl.position.lerp(_rt.set(t[4], t[5], t[6]), k); r.hr.position.lerp(_rt.set(t[7], t[8], t[9]), k);
+  }
+}
+function sendMyState() { // head position, which way you face, and both hands
+  camera.getWorldPosition(_hp); camera.getWorldQuaternion(_hq); _he.setFromQuaternion(_hq, 'YXZ');
+  const out = [_hp.x, _hp.y, _hp.z, _he.y];
+  hands.forEach((h, i) => {
+    if (h.mesh.visible) h.mesh.getWorldPosition(_hv);
+    else _hv.set(i ? 0.25 : -0.25, -0.35, -0.25).applyAxisAngle(UP, _he.y).add(_hp); // computer preview: hands rest by your sides
+    out.push(_hv.x, _hv.y, _hv.z);
+  });
+  net.sendState(out.map((v) => Math.round(v * 100) / 100));
+}
+function onNetEvent(ev) {
+  if (ev.t === 'peer_join') addRemote(ev);
+  else if (ev.t === 'peer_leave') removeRemote(ev.id);
+  else if (ev.t === 'state') { const r = remotes.get(ev.id); if (r) setRemoteTarget(r, ev.s); return; }
+  else if ((ev.t === 'closed' || ev.t === 'kicked') && currentRoom) {
+    currentRoom = null; clearRemotes(); compMsg = ev.t === 'kicked' ? 'signed in somewhere else' : 'lost connection';
+  }
+  if (compPage === 'room' || compPage === 'menu') screen.redraw();
+}
+// On startup, connect (this also wakes a sleeping free server) and sync the locked name with the server.
+(async function initOnline() {
+  if (!net.configured) return;
+  try { await net.connect(); } catch (e) { return; }
+  if (net.name) { if (playerName !== net.name) saveName(net.name); }
+  else if (playerName) { const r = await net.claimName(playerName); if (!r.ok) { saveName(null); compMsg = 'your saved name was taken, pick another'; } }
+  screen.redraw();
+})();
+
 // Entering VR drops your body by BODY_DROP; leaving VR restores the normal desktop height.
 renderer.xr.addEventListener('sessionstart', () => { rig.position.y = GROUND_Y; vel.set(0, 0, 0); });
 renderer.xr.addEventListener('sessionend', () => { rig.position.y = 0; });
@@ -602,6 +744,8 @@ renderer.setAnimationLoop((time) => {
     rig.position.addScaledVector(_fwd, f * 2.5 * dt).addScaledVector(_right, s * 2.5 * dt);
   }
   if (!renderer.xr.isPresenting) { rig.position.x = THREE.MathUtils.clamp(rig.position.x, -5.3, 5.3); rig.position.z = THREE.MathUtils.clamp(rig.position.z, -5.3, 5.3); }
+  updateRemotes(dt);
+  if (currentRoom && now - lastSend > 66) { lastSend = now; sendMyState(); }
   renderer.render(scene, camera);
 });
 
