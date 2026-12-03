@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
+// =====================================================================
+// Gorlas lobby: laboratory room with computer, message of the day, map voting
+// =====================================================================
+
 // ---------- Renderer / scene / rig ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -40,8 +44,8 @@ function makePanel(wM, hM, pxW, draw) {
   const g = c.getContext('2d');
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(wM, hM), new THREE.MeshBasicMaterial({ map: tex }));
-  const p = { mesh, redraw() { draw(g, pxW, pxH); tex.needsUpdate = true; } };
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(wM, hM), new THREE.MeshBasicMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  const p = { mesh, w: pxW, h: pxH, redraw() { draw(g, pxW, pxH); tex.needsUpdate = true; } };
   p.redraw(); return p;
 }
 function wrapText(g, text, x, y, maxW, lineH) {
@@ -103,7 +107,7 @@ const sign = makePanel(4.4, 0.7, 1024, (g, w, h) => {
   g.fillStyle = '#0b1218'; g.fillRect(0, 0, w, h);
   g.strokeStyle = '#44ffaa'; g.lineWidth = 8; g.strokeRect(8, 8, w - 16, h - 16);
   g.fillStyle = '#44ffaa'; g.textAlign = 'center'; g.font = 'bold 110px sans-serif';
-  g.fillText('GORLAS LOBBY', w / 2, h / 2 + 38);
+  g.fillText('GORLAS LABORATORY', w / 2, h / 2 + 38);
 });
 sign.mesh.position.set(0, 3.45, -ROOM.d / 2 + 0.13); scene.add(sign.mesh);
 
@@ -180,16 +184,63 @@ box(0.06, 0.8, 0.8, std(0x455a64), 0.9, 0.4, 0, computer);
 box(0.5, 0.03, 0.18, std(0x111111), 0, 0.85, 0.2, computer);                     // keyboard
 box(0.08, 0.25, 0.08, std(0x111111), 0, 0.97, -0.1, computer);                   // stand
 box(1.2, 0.75, 0.06, std(0x111111), 0, 1.45, -0.12, computer);                   // monitor body
-const termLines = ['> GORLAS LAB TERMINAL v0.1', '> connecting to lobby server...', '> rooms: coming soon', '> settings: coming soon'];
-let cursorOn = true;
+const HAND_COLORS = [['BROWN', 0x3a2d24], ['GREEN', 0x2e7d32], ['BLUE', 0x1e88e5], ['RED', 0xe53935], ['PURPLE', 0x8e24aa], ['ORANGE', 0xfb8c00]];
+const TURN_MODES = ['SNAP', 'SMOOTH', 'OFF'];
+let colorIdx = 0, turnIdx = 0, compPage = 'menu', compHover = '', cursorOn = true;
+const guestName = 'GORILLA' + Math.floor(1000 + Math.random() * 9000);
+
+// Button rectangles in screen pixels (the screen canvas is 1024 x 605)
+function compButtons() {
+  if (compPage !== 'menu') return [{ id: 'back', x: 312, y: 470, w: 400, h: 100 }];
+  return [
+    { id: 'room', x: 40, y: 150, w: 450, h: 190 }, { id: 'account', x: 534, y: 150, w: 450, h: 190 },
+    { id: 'color', x: 40, y: 370, w: 450, h: 190 }, { id: 'turn', x: 534, y: 370, w: 450, h: 190 },
+  ];
+}
 const screen = makePanel(1.1, 0.65, 1024, (g, w, h) => {
   g.fillStyle = '#04120c'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#44ffaa'; g.font = 'bold 54px monospace'; g.textAlign = 'left';
-  termLines.forEach((t, i) => g.fillText(t, 40, 90 + i * 85));
-  if (cursorOn) g.fillRect(40, 90 + termLines.length * 85 - 45, 30, 52);
-  g.fillStyle = 'rgba(0,0,0,0.18)'; for (let y = 0; y < h; y += 6) g.fillRect(0, y, w, 2);
+  g.fillStyle = '#44ffaa'; g.font = 'bold 56px monospace'; g.textAlign = 'left';
+  g.fillText('GORLAS TERMINAL' + (cursorOn ? '_' : ''), 40, 95);
+  g.fillRect(40, 112, w - 80, 4);
+  g.textAlign = 'center';
+  const sub = { room: 'not in a room', account: guestName, color: HAND_COLORS[colorIdx][0], turn: TURN_MODES[turnIdx] };
+  const label = { room: 'ROOM', account: 'ACCOUNT', color: 'COLOR', turn: 'TURN', back: 'BACK' };
+  if (compPage === 'room') {
+    g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif'; g.fillText('ROOM', w / 2, 220);
+    g.font = '40px sans-serif'; g.fillStyle = '#a8d8c0'; g.fillText('You are not in a room.', w / 2, 300); g.fillText('Room codes arrive with online servers.', w / 2, 360);
+  } else if (compPage === 'account') {
+    g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif'; g.fillText('ACCOUNT', w / 2, 220);
+    g.font = '40px sans-serif'; g.fillStyle = '#a8d8c0'; g.fillText('Name: ' + guestName, w / 2, 300); g.fillText('Sign-in is coming soon.', w / 2, 360);
+  }
+  for (const b of compButtons()) {
+    const hov = compHover === b.id;
+    g.fillStyle = hov ? '#1c6b4c' : '#0f3a2a'; g.fillRect(b.x, b.y, b.w, b.h);
+    g.strokeStyle = hov ? '#ffffff' : '#44ffaa'; g.lineWidth = 6; g.strokeRect(b.x + 3, b.y + 3, b.w - 6, b.h - 6);
+    g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif';
+    g.fillText(label[b.id], b.x + b.w / 2, b.y + (b.id === 'back' ? 68 : 88));
+    if (b.id !== 'back') {
+      g.font = 'bold 36px sans-serif'; g.fillStyle = '#9fe8c0';
+      g.fillText(sub[b.id], b.x + b.w / 2, b.y + 145);
+      if (b.id === 'color') { g.fillStyle = '#' + HAND_COLORS[colorIdx][1].toString(16).padStart(6, '0'); g.fillRect(b.x + b.w - 70, b.y + 20, 44, 44); g.strokeStyle = '#fff'; g.lineWidth = 3; g.strokeRect(b.x + b.w - 70, b.y + 20, 44, 44); }
+    }
+  }
+  g.fillStyle = 'rgba(0,0,0,0.15)'; for (let y = 0; y < h; y += 6) g.fillRect(0, y, w, 2);
 });
-screen.mesh.position.set(0, 1.45, -0.07); computer.add(screen.mesh); // faces +z, the room side
+screen.mesh.position.set(0, 1.45, -0.05); computer.add(screen.mesh); // faces +z, the room side
+
+function computerButtonAt(uv) {
+  const x = uv.x * screen.w, y = (1 - uv.y) * screen.h;
+  const b = compButtons().find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+  return b ? b.id : '';
+}
+function setCompHover(id) { if (id !== compHover) { compHover = id; screen.redraw(); } }
+function pressComputer(id) {
+  if (id === 'room' || id === 'account') compPage = id;
+  else if (id === 'back') compPage = 'menu';
+  else if (id === 'color') { colorIdx = (colorIdx + 1) % HAND_COLORS.length; for (const h of hands) h.baseColor = HAND_COLORS[colorIdx][1]; }
+  else if (id === 'turn') turnIdx = (turnIdx + 1) % TURN_MODES.length;
+  compHover = ''; screen.redraw();
+}
 const chair = new THREE.Group(); chair.position.set(0, 0, 0.9); computer.add(chair);
 box(0.5, 0.08, 0.5, std(0x37474f), 0, 0.5, 0, chair);
 box(0.5, 0.5, 0.07, std(0x37474f), 0, 0.8, 0.25, chair);
@@ -208,7 +259,7 @@ const motd = makePanel(3.2, 1.8, 1024, (g, w, h) => {
   wrapText(g, motdText, 70, 215, w - 140, 62);
   if (motdDate) { g.fillStyle = '#a5946a'; g.font = '30px sans-serif'; g.textAlign = 'right'; g.fillText(motdDate, w - 50, h - 30); }
 });
-motd.mesh.position.set(0, 2.05, -ROOM.d / 2 + 0.13); scene.add(motd.mesh);
+motd.mesh.position.set(0, 2.05, -ROOM.d / 2 + 0.16); scene.add(motd.mesh);
 box(3.4, 2.0, 0.05, std(0x5d4037), 0, 2.05, -ROOM.d / 2 + 0.09);
 // Edit motd.txt in the repo to change this without touching the code.
 // First line = date/label, the rest = the message.
@@ -216,7 +267,7 @@ fetch('./motd.txt?v=' + Date.now()).then((r) => (r.ok ? r.text() : Promise.rejec
   .then((t) => { const [first, ...rest] = t.trim().split('\n'); motdDate = first; motdText = rest.join('\n').trim() || motdText; motd.redraw(); })
   .catch(() => {});
 
-// ---------- Station 3: Map voting ----------
+// ---------- Station 3: Map voting (right wall) ----------
 const ALL_MAPS = ['Forest', 'Caves', 'Monk.co', 'Canyon', 'Beach'];
 const MAP_COLORS = { Forest: ['#2e7d32', '#0f3a14'], Caves: ['#6d4c41', '#2a1c17'], 'Monk.co': ['#f9a825', '#5a3b00'], Canyon: ['#d84315', '#4a1608'], Beach: ['#29b6f6', '#0b3a52'] };
 const MAPS_PER_ROUND = 3, ROUND_SECONDS = 60; // placeholder timer; the server will drive rounds later
@@ -292,9 +343,9 @@ for (let i = 0; i < 2; i++) {
   rig.add(ctrl); rig.add(grip);
   const laser = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0x44ffaa, transparent: true, opacity: 0.7 }));
   laser.scale.z = 1.5; ctrl.add(laser);
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(HAND_RADIUS, 16, 16), std(0x3a2d24, { roughness: 1 }));
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(HAND_RADIUS, 16, 16), std(HAND_COLORS[colorIdx][1], { roughness: 1 }));
   mesh.visible = false; rig.add(mesh);             // the visible "gorilla hand" (follows the virtual hand)
-  const h = { ctrl, grip, laser, mesh, src: null, last: new THREE.Vector3(), hasLast: false, touching: false, wasTouching: false, trigWas: false, snapReady: true };
+  const h = { ctrl, grip, laser, mesh, src: null, last: new THREE.Vector3(), hasLast: false, baseColor: HAND_COLORS[colorIdx][1], touching: false, wasTouching: false, trigWas: false, snapReady: true };
   ctrl.addEventListener('connected', (e) => { h.src = e.data; });
   ctrl.addEventListener('disconnected', () => { h.src = null; });
   hands.push(h);
@@ -304,7 +355,9 @@ function pulse(h, strength = 0.6, ms = 80) { try { h.src?.gamepad?.hapticActuato
 // ---------- Locomotion tuning (change these to adjust the feel) ----------
 const STICK_WALK = true;   // left-stick walking, handy while testing. Set false for pure arm-swing movement.
 const ARM_SCALE = 2.0;     // your virtual arms are this many times longer than your real ones, so you can reach the floor
-const GRAVITY = 9.8;       // m/s^2 while no hand is touching anything
+const GRAVITY = 5.5;       // m/s^2 while no hand is touching anything (lower = floatier)
+const BODY_DROP = 0.4;     // how far (m) your body sits lower than your real height. Bigger = easier to reach the floor, you feel shorter
+const GROUND_Y = -BODY_DROP; // the rig's resting height in VR
 const MAX_SPEED = 8;       // m/s cap so you can't fling yourself through the map
 const GROUND_FRICTION = 8; // slows you down when you slide along the floor with no hands touching
 
@@ -374,7 +427,7 @@ function locomotion(dt) {
       _v2.copy(_hd).addScaledVector(_nrm, -_hd.dot(_nrm)).negate().add(_push);
       _acc.add(_v2);
     }
-    h.mesh.material.color.setHex(h.touching ? 0x44ffaa : 0x3a2d24);
+    h.mesh.material.color.setHex(h.touching ? 0x44ffaa : h.baseColor);
     if (h.touching && !h.wasTouching) pulse(h, 0.25, 30);
     h.wasTouching = h.touching;
   }
@@ -385,11 +438,11 @@ function locomotion(dt) {
     vel.lerp(_v2, 1 - Math.exp(-dt * 40)); // smoothed, so letting go flings you the way you were pushing
   } else {
     vel.y -= GRAVITY * dt;
-    if (rig.position.y <= 0.001) { const f = Math.exp(-GROUND_FRICTION * dt); vel.x *= f; vel.z *= f; }
+    if (rig.position.y <= GROUND_Y + 0.001) { const f = Math.exp(-GROUND_FRICTION * dt); vel.x *= f; vel.z *= f; }
     rig.position.addScaledVector(vel, dt);
   }
   if (vel.length() > MAX_SPEED) vel.setLength(MAX_SPEED);
-  if (rig.position.y < 0) { rig.position.y = 0; if (vel.y < 0) vel.y = 0; }
+  if (rig.position.y < GROUND_Y) { rig.position.y = GROUND_Y; if (vel.y < 0) vel.y = 0; }
   // keep your head out of walls and props
   _hw.copy(camera.position).applyQuaternion(rig.quaternion).add(rig.position);
   if (collide(_hw, 0.15, _push)) {
@@ -409,8 +462,14 @@ renderer.domElement.addEventListener('click', (e) => {
   if (renderer.xr.isPresenting) return;
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const hit = ray.intersectObjects(voteButtons)[0]; if (hit) castVote(hit.object.userData.slot);
+  const vHit = ray.intersectObjects(voteButtons)[0], sHit = ray.intersectObject(screen.mesh)[0];
+  if (sHit && (!vHit || sHit.distance < vHit.distance)) { const id = computerButtonAt(sHit.uv); if (id) pressComputer(id); }
+  else if (vHit) castVote(vHit.object.userData.slot);
 });
+
+// Entering VR drops your body by BODY_DROP; leaving VR restores the normal desktop height.
+renderer.xr.addEventListener('sessionstart', () => { rig.position.y = GROUND_Y; vel.set(0, 0, 0); });
+renderer.xr.addEventListener('sessionend', () => { rig.position.y = 0; });
 
 // ---------- Main loop ----------
 const clock = new THREE.Clock(), _pos = new THREE.Vector3(), _dir = new THREE.Vector3(), _q = new THREE.Quaternion(), _d = new THREE.Vector3();
@@ -435,7 +494,7 @@ renderer.setAnimationLoop((time) => {
   dustGeo.attributes.position.needsUpdate = true;
 
   if (renderer.xr.isPresenting) {
-    let anyHover = -1;
+    let anyHover = -1, anyScreen = '', dotShown = false;
     for (const h of hands) {
       const gp = h.src?.gamepad;
       // Thumbsticks: left = walk (optional), right = snap turn
@@ -446,25 +505,36 @@ renderer.setAnimationLoop((time) => {
           rig.position.addScaledVector(_fwd, -ay * 2.5 * dt).addScaledVector(_right, ax * 2.5 * dt);
         }
         if (h.src.handedness === 'right') {
-          if (Math.abs(ax) > 0.7 && h.snapReady) { turnRig(ax > 0 ? -Math.PI / 6 : Math.PI / 6); h.snapReady = false; }
-          if (Math.abs(ax) < 0.3) h.snapReady = true;
+          const mode = TURN_MODES[turnIdx];
+          if (mode === 'SNAP') {
+            if (Math.abs(ax) > 0.7 && h.snapReady) { turnRig(ax > 0 ? -Math.PI / 6 : Math.PI / 6); h.snapReady = false; }
+            if (Math.abs(ax) < 0.3) h.snapReady = true;
+          } else if (mode === 'SMOOTH' && Math.abs(ax) > 0.15) turnRig(-ax * 2.0 * dt);
         }
       }
       // Laser + trigger voting
       h.ctrl.getWorldPosition(_pos); h.ctrl.getWorldQuaternion(_q);
       _dir.set(0, 0, -1).applyQuaternion(_q); ray.set(_pos, _dir);
-      const hit = ray.intersectObjects(voteButtons)[0];
+      const vHit = ray.intersectObjects(voteButtons)[0], sHit = ray.intersectObject(screen.mesh)[0];
+      const useScreen = !!sHit && (!vHit || sHit.distance < vHit.distance);
+      const hit = useScreen ? sHit : vHit;
       h.laser.scale.z = hit ? hit.distance : 1.5;
-      if (hit) { anyHover = hit.object.userData.slot; dot.visible = true; dot.position.copy(hit.point); }
+      if (hit) { dotShown = true; dot.position.copy(hit.point); }
+      const screenId = useScreen ? computerButtonAt(sHit.uv) : '';
+      if (screenId) anyScreen = screenId; else if (!useScreen && vHit) anyHover = vHit.object.userData.slot;
       const trig = !!gp?.buttons[0]?.pressed;
-      if (trig && !h.trigWas && hit && castVote(hit.object.userData.slot)) pulse(h);
+      if (trig && !h.trigWas) {
+        if (screenId) { pressComputer(screenId); pulse(h); }
+        else if (!useScreen && vHit && castVote(vHit.object.userData.slot)) pulse(h);
+      }
       h.trigWas = trig;
     }
-    if (anyHover < 0) dot.visible = false;
-    setHover(anyHover);
+    dot.visible = dotShown;
+    setHover(anyHover); setCompHover(anyScreen);
     locomotion(dt);
   } else {
     // desktop preview: WASD + drag to look
+    rig.position.y = 0;
     rig.rotation.y = yaw; camera.rotation.x = pitch;
     headForward();
     const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
