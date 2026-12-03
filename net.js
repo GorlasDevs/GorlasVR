@@ -9,7 +9,7 @@ function loadToken() { // a private ID that proves "this is the same player" so 
     return t;
   } catch (e) { return make(); }
 }
-const joinResult = (r) => (r.t === 'joined' ? { ok: true, room: r.room, public: r.public, players: r.players } : { ok: false, error: r.error });
+const joinResult = (r) => (r.t === 'joined' ? { ok: true, room: r.room, public: r.public, players: r.players, phase: r.phase, lobby: r.lobby, game: r.game } : { ok: false, error: r.error });
 
 export class Net {
   constructor(url, onEvent) {
