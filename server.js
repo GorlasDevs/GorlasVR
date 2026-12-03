@@ -22,7 +22,10 @@ function fileStore(file) {
   };
 }
 
-const lobby = createLobby(fileStore(DATA_FILE));
+// MIN_PLAYERS: how many players a room needs before the start countdown runs (default 2).
+// Set it to 1 on the server to test the game alone: you get a practice round where nobody is infected.
+const lobby = createLobby(fileStore(DATA_FILE), Date.now, { minPlayers: Number(process.env.MIN_PLAYERS) || 2 });
+setInterval(() => lobby.tick(), 500); // advances countdowns, the 5-minute game timer, and the return to the lobby
 
 const server = http.createServer((req, res) => { // health check for the hosting service
   res.writeHead(200, { 'Content-Type': 'text/plain' });
