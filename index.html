@@ -10,9 +10,25 @@
 </style>
 <script>
   // Show any startup error on screen so a black page is never a mystery.
-  function showErr(m) { var i = document.getElementById('info'); if (i) i.innerHTML = '<b style="color:#ff8080">Error: ' + m + '</b>'; }
-  addEventListener('error', function (e) { showErr(e.message || 'failed to load a script'); }, true);
-  addEventListener('unhandledrejection', function (e) { showErr(String(e.reason)); });
+  var FILES = ['main.js', 'net.js', 'config.js', 'physics.js', 'forest.js'];
+  var CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+  function showErr(m) { var i = document.getElementById('info'); if (i) i.innerHTML = '<b style="color:#ff8080">' + m + '</b>'; }
+  function diagnose() { // a script failed to load: find out which file is missing
+    var checks = FILES.map(function (f) {
+      return fetch('./' + f + '?c=' + Date.now()).then(function (r) { return r.ok ? null : f + ' (error ' + r.status + ')'; }).catch(function () { return f; });
+    });
+    checks.push(fetch(CDN, { mode: 'no-cors' }).then(function () { return null; }).catch(function () { return 'the three.js library (cdn.jsdelivr.net) cannot be reached'; }));
+    Promise.all(checks).then(function (list) {
+      var bad = list.filter(Boolean);
+      var where = '<br>This page is: ' + location.href + '<br>It looked for: ' + new URL('./main.js', location.href).href;
+      showErr(bad.length ? 'A script failed to load. Missing or unreachable: ' + bad.join(', ') + where : 'A script failed to load, but every file is there. Try a hard refresh (reload the page twice).');
+    });
+  }
+  addEventListener('error', function (e) {
+    if (e.message) showErr('Error: ' + e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ' line ' + e.lineno + ')' : ''));
+    else diagnose();
+  }, true);
+  addEventListener('unhandledrejection', function (e) { showErr('Error: ' + String(e.reason)); });
 </script>
 <script type="importmap">
 { "imports": {
