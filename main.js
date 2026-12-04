@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import { SERVER_URL } from './config.js';
 import { Net } from './net.js';
 import { buildForest } from './forest.js';
@@ -390,6 +391,15 @@ box(0.06, 0.5, 0.06, std(0x90a4ae), 0, 0.25, 0, chair);
 const compLabel = makePanel(1.2, 0.2, 512, (g, w, h) => { g.fillStyle = '#0b1218'; g.fillRect(0, 0, w, h); g.fillStyle = '#44ffaa'; g.textAlign = 'center'; g.font = 'bold 64px sans-serif'; g.fillText('COMPUTER', w / 2, h / 2 + 22); });
 compLabel.mesh.position.set(0, 2.1, -0.1); computer.add(compLabel.mesh);
 
+// ---------- Mirror (left wall, just left of the computer as you face it) ----------
+const mirrorGroup = new THREE.Group(); mirrorGroup.position.set(-ROOM.w / 2 + 0.1, 1.5, 3.3); mirrorGroup.rotation.y = Math.PI / 2; scene.add(mirrorGroup);
+box(1.8, 2.4, 0.06, std(0x37474f, { metalness: 0.6, roughness: 0.4 }), 0, 0, 0.04, mirrorGroup);   // frame
+try {
+  const mirror = new Reflector(new THREE.PlaneGeometry(1.6, 2.2), { textureWidth: 384, textureHeight: 528, color: 0xcfd8dc, clipBias: 0.003 });
+  mirror.position.z = 0.1; mirror.camera.layers.enable(3); // the mirror also shows layer 3: your own body (see updateSelfAvatar)
+  mirrorGroup.add(mirror);
+} catch (e) { /* if the mirror cannot be made here, the frame just stays as a dark panel */ }
+
 // ---------- Station 2: Message of the Day (back wall) ----------
 let motdText = 'Welcome to Gorlas!\nTag your friends. Do not get tagged.';
 let motdDate = '';
@@ -754,6 +764,36 @@ function onNetEvent(ev) {
   screen.redraw();
 })();
 
+// ---------- Your own body, visible only in the mirror ----------
+const selfMat = std(0x3a2d24, { roughness: 1 });
+const selfHead = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), selfMat);
+const selfNose = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.08), std(0x222222)); selfNose.position.set(0, -0.02, -0.15); selfHead.add(selfNose);
+const selfTorso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.5, 0.2), selfMat);
+const selfArms = [0, 1].map(() => new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 1, 8), selfMat));
+const selfParts = [selfHead, selfNose, selfTorso, ...selfArms];
+selfParts.forEach((m) => m.layers.set(3)); // layer 3 is only drawn by the mirror's camera, never by your own eyes
+scene.add(selfHead, selfTorso, ...selfArms);
+const _sa = new THREE.Vector3(), _sb = new THREE.Vector3(), _sc = new THREE.Vector3(), _sr = new THREE.Vector3();
+function updateSelfAvatar() {
+  const show = !game; // only the lobby has a mirror
+  selfHead.visible = selfTorso.visible = selfArms[0].visible = selfArms[1].visible = show;
+  if (!show) return;
+  camera.getWorldPosition(_hp); camera.getWorldQuaternion(_hq); _he.setFromQuaternion(_hq, 'YXZ');
+  selfMat.color.setHex(hands[0].baseColor);                                   // your chosen hand color
+  selfHead.quaternion.copy(_hq); selfHead.position.copy(_hp);
+  selfTorso.rotation.set(0, _he.y, 0); selfTorso.position.set(_hp.x, _hp.y - 0.45, _hp.z);
+  _sr.set(Math.cos(_he.y), 0, -Math.sin(_he.y));                              // your right-hand direction
+  hands.forEach((h, i) => {
+    if (h.mesh.visible) h.mesh.getWorldPosition(_sa);
+    else _sa.set(i ? 0.25 : -0.25, -0.35, -0.25).applyAxisAngle(UP, _he.y).add(_hp); // computer preview: hands rest by your sides
+    const side = _sb.copy(_sa).sub(_hp).dot(_sr) >= 0 ? 1 : -1;               // the shoulder on the same side as this hand
+    _sb.set(_hp.x + _sr.x * 0.22 * side, _hp.y - 0.28, _hp.z + _sr.z * 0.22 * side);
+    _sc.copy(_sa).sub(_sb); const len = Math.max(_sc.length(), 0.01);
+    const arm = selfArms[i]; arm.position.copy(_sb).addScaledVector(_sc, 0.5);
+    arm.quaternion.setFromUnitVectors(UP, _sc.multiplyScalar(1 / len)); arm.scale.set(1, len, 1);
+  });
+}
+
 // ---------- The infection game ----------
 // The server runs the game: it picks who is infected, checks tags, and ends it when everyone is infected or after 5 minutes.
 const INFECTED_COLOR = new THREE.Color(0xd32f2f);
@@ -929,6 +969,7 @@ renderer.setAnimationLoop((time) => {
   }
   if (game) { checkTags(now); const hs = Math.ceil((game.endsAt - now) / 1000); if (hs !== hudSec) { hudSec = hs; hud.redraw(); } }
   updateRemotes(dt);
+  updateSelfAvatar();
   if (currentRoom && now - lastSend > 66) { lastSend = now; sendMyState(); }
   renderer.render(scene, camera);
 });
