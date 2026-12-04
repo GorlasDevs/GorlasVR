@@ -4,7 +4,8 @@ A VR tag game in the style of Gorilla Tag, built with WebXR and three.js. It run
 
 ## Current state
 - Laboratory lobby with three stations:
-  - **Computer** (left wall): placeholder screen for room codes and settings
+  - **Computer** (left wall): screen with four buttons. COLOR changes your hand color, TURN cycles snap / smooth / off for the right stick, ACCOUNT lets you pick a name (3-12 letters/numbers) with an on-screen keyboard; it is locked after you confirm. ROOM joins a public room (1-9) or a private room with a 4-digit code
+  - **Mirror** (left wall, just left of the computer): a working mirror that shows your gorilla body in the color you picked
   - **Message of the Day board** (back wall): edit `motd.txt` (first line is the date, the rest is the message)
   - **Map voting** (right wall): 3 of the 5 maps (Forest, Caves, Monk.co, Canyon, Beach) are offered each round; point and pull the trigger to vote
 - Movement (Gorilla Tag style): touch the floor, walls or props with your hands and push off to move. Letting go keeps your momentum and gravity pulls you down. Right stick snap-turns; left-stick walking is on for testing (`STICK_WALK` in `main.js`). On a computer: WASD + drag to look, click to vote
@@ -21,3 +22,17 @@ WebXR needs HTTPS, which GitHub Pages provides.
 - Online lobbies and tagging (WebSocket server)
 - Message of the Day loaded from a file or server
 - Real maps
+
+## Online play
+The game server lives in `server/` (setup steps in `server/README.md`). After it is deployed, put its `wss://` address in `config.js`.
+
+## Maps and the infection game
+- **Starting a game:** vote on the map wall. When more than half of the players in your room vote for the same map, a 5 second countdown starts and everyone is sent there. Without a majority, the normal 30 second countdown picks the most-voted map (needs 2 players).
+- **Voting alone, outside a room:** sends you to that map to practice. Hold both grips (Escape on a computer) to go back to the lobby.
+- **Forest** (`forest.js`): stone walls, pine trees made of cones that you can climb, and a pond you can swim in.
+- **Caves** (`caves.js`): a dark cavern lit by glowing crystals, with pillars, stalagmites and stalactites you can grab, rock ledges to climb, and an underground pool.
+- **Infection:** one player starts infected (red). Tag healthy players with your hands. The game ends when everyone is infected or after 5 minutes, then everyone returns to the lobby. Maps that are not built yet (Monk.co, Canyon, Beach) play the Forest for now.
+- To test a game alone in a room, set `MIN_PLAYERS=1` on the server, or just vote: a majority of one starts it (a solo game is practice: nobody is infected).
+
+## Player model
+Every player is a low-poly gorilla (head with brow and muzzle, chest, short legs, long arms that stretch to your hands). Other players wear their own color with a name tag, and turn red when infected. The model code is in `main.js` under "Player model".
