@@ -17,7 +17,7 @@ const TAG_MAX_DIST = 2.5;                     // meters between the tagger's han
 // store = { nameOfToken(token), ownerOfName(name), claim(name, token) }
 // options = { minPlayers, lobbyMs, gameMs, resultMs, random }
 function createLobby(store, now = () => Date.now(), options = {}) {
-  const O = { minPlayers: 2, lobbyMs: 30000, gameMs: 300000, resultMs: 6000, random: Math.random, ...options };
+  const O = { minPlayers: 2, lobbyMs: 30000, fastMs: 5000, gameMs: 300000, resultMs: 6000, random: Math.random, ...options };
   const rooms = new Map();     // room code -> room
   const byToken = new Map();   // token -> connected client
   const claimLog = new Map();  // ip -> timestamps of recent name attempts
@@ -33,7 +33,7 @@ function createLobby(store, now = () => Date.now(), options = {}) {
     while (out.length < 3) out.push(pool.splice(Math.floor(O.random() * pool.length), 1)[0]);
     return out;
   }
-  const newRoom = (code) => ({ code, members: new Map(), phase: 'lobby', offered: pickMaps(), votes: new Map(), countdownEnd: null, lastBroadcast: 0, game: null, resultEnd: 0 });
+  const newRoom = (code) => ({ code, members: new Map(), phase: 'lobby', offered: pickMaps(), votes: new Map(), countdownEnd: null, fast: false, lastBroadcast: 0, game: null, resultEnd: 0 });
   function counts(room) { const c = [0, 0, 0]; for (const s of room.votes.values()) c[s]++; return c; }
   const secsLeft = (room) => (room.countdownEnd == null ? null : Math.max(0, Math.ceil((room.countdownEnd - now()) / 1000)));
   const lobbyInfo = (room, extra = {}) => ({
@@ -41,12 +41,23 @@ function createLobby(store, now = () => Date.now(), options = {}) {
     total: Math.round(O.lobbyMs / 1000), players: room.members.size, min: O.minPlayers, ...extra,
   });
 
+  // A map has a majority when more than half of the players in the room voted for it.
+  function hasMajority(room) { return Math.max(...counts(room)) * 2 > room.members.size; }
+
   // The countdown to the next game runs while enough players are in the lobby.
+  // When a majority picks a map, it jumps to a short countdown and that map is played.
   function updateCountdown(room) {
     if (room.phase !== 'lobby') return;
-    if (room.members.size >= O.minPlayers) { if (room.countdownEnd == null) room.countdownEnd = now() + O.lobbyMs; }
-    else room.countdownEnd = null;
-    room.lastBroadcast = now(); broadcast(room, lobbyInfo(room));
+    const t = now();
+    if (hasMajority(room)) {
+      room.fast = true;
+      if (room.countdownEnd == null || room.countdownEnd > t + O.fastMs) room.countdownEnd = t + O.fastMs;
+    } else {
+      if (room.fast) { room.fast = false; room.countdownEnd = null; }
+      if (room.members.size >= O.minPlayers) { if (room.countdownEnd == null) room.countdownEnd = t + O.lobbyMs; }
+      else room.countdownEnd = null;
+    }
+    room.lastBroadcast = t; broadcast(room, lobbyInfo(room));
   }
 
   // ----- the infection game -----
@@ -71,7 +82,7 @@ function createLobby(store, now = () => Date.now(), options = {}) {
     broadcast(room, { t: 'end', reason, winner });
   }
   function backToLobby(room) { // everyone returns to the lobby with fresh map choices
-    room.phase = 'lobby'; room.offered = pickMaps(); room.votes.clear(); room.game = null; room.countdownEnd = null;
+    room.phase = 'lobby'; room.offered = pickMaps(); room.votes.clear(); room.game = null; room.countdownEnd = null; room.fast = false;
     if (room.members.size >= O.minPlayers) room.countdownEnd = now() + O.lobbyMs;
     room.lastBroadcast = now(); broadcast(room, lobbyInfo(room, { reset: true }));
   }
@@ -196,7 +207,7 @@ function createLobby(store, now = () => Date.now(), options = {}) {
         const room = c.room && rooms.get(c.room);
         if (!room || room.phase !== 'lobby' || !Number.isInteger(m.slot) || m.slot < 0 || m.slot > 2) return;
         room.votes.set(c.id, m.slot);
-        room.lastBroadcast = t; broadcast(room, lobbyInfo(room));
+        updateCountdown(room); // also tells everyone the new counts
         return;
       }
       case 'tag': {
