@@ -165,4 +165,29 @@ assert.ok(spam.sock.closed);
 
 // disconnecting empties rooms
 lobby.disconnect(c3.c);
+
+// ----- a majority vote starts the game quickly (even for a solo player) -----
+{
+  clock += 1000;
+  const solo = player(T(900), '5.5.5.1'); solo.say({ t: 'claim', name: 'SOLOMAJ' }); solo.say({ t: 'private', code: '7001' });
+  assert.strictEqual(solo.last('joined').phase, 'lobby');
+  assert.strictEqual(solo.last('lobby').secs, null, 'one player alone: no automatic countdown');
+  solo.say({ t: 'vote', slot: 2 });
+  assert.strictEqual(solo.last('lobby').secs, 5, 'a majority of one starts a 5 second countdown');
+  const offered = solo.last('lobby').offered;
+  clock += 5100; lobby.tick();
+  assert.strictEqual(solo.last('start').map, offered[2], 'the map with the majority is played');
+  assert.strictEqual(solo.last('start').infected.length, 0, 'a solo game is practice: nobody infected');
+
+  const x = player(T(901), '5.5.5.2'), y = player(T(902), '5.5.5.3');
+  x.say({ t: 'claim', name: 'MAJX' }); y.say({ t: 'claim', name: 'MAJY' });
+  x.say({ t: 'private', code: '7002' }); y.say({ t: 'private', code: '7002' });
+  assert.strictEqual(y.last('lobby').secs, 30);
+  x.say({ t: 'vote', slot: 0 });
+  assert.strictEqual(x.last('lobby').secs, 30, 'one vote out of two is not a majority');
+  y.say({ t: 'vote', slot: 0 });
+  assert.strictEqual(x.last('lobby').secs, 5, 'both agree, so it starts in 5 seconds');
+  y.say({ t: 'vote', slot: 1 });
+  assert.ok(x.last('lobby').secs >= 29, 'a vote change that loses the majority goes back to the normal countdown');
+}
 console.log('all tests passed', lobby.stats());
