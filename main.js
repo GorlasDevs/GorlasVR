@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SERVER_URL } from './config.js';
 import { Net } from './net.js';
 import { buildForest } from './forest.js';
@@ -691,6 +692,63 @@ renderer.domElement.addEventListener('click', (e) => {
   else if (vHit) castVote(vHit.object.userData.slot);
 });
 
+// ---------- Player model: a low-poly gorilla ----------
+// Built from a few merged shapes (so many players stay cheap to draw). Used for other players and for your mirror image.
+const _gShapes = {};
+function gorillaShapes() { // the shapes are built once and shared by every player
+  if (_gShapes.ready) return _gShapes;
+  const sphere = new THREE.SphereGeometry(1, 12, 9), box = new THREE.BoxGeometry(1, 1, 1), leg = new THREE.CylinderGeometry(0.07, 0.06, 1, 8);
+  const part = (geo, x, y, z, sx, sy, sz) => { const g = geo.clone(); g.scale(sx, sy, sz); g.translate(x, y, z); return g; };
+  _gShapes.headFur = mergeGeometries([part(sphere, 0, 0, 0.01, 0.15, 0.14, 0.16), part(sphere, 0, 0.12, 0.04, 0.10, 0.08, 0.12)]); // skull + crest
+  _gShapes.headDark = mergeGeometries([part(box, 0, 0.045, -0.125, 0.26, 0.045, 0.07), // brow ridge
+    part(sphere, -0.03, -0.035, -0.195, 0.015, 0.012, 0.012), part(sphere, 0.03, -0.035, -0.195, 0.015, 0.012, 0.012), // nostrils
+    part(sphere, -0.055, 0.012, -0.148, 0.011, 0.011, 0.011), part(sphere, 0.055, 0.012, -0.148, 0.011, 0.011, 0.011)]); // pupils
+  _gShapes.headSkin = mergeGeometries([part(sphere, 0, -0.045, -0.13, 0.095, 0.075, 0.075), part(sphere, -0.15, -0.01, 0.02, 0.03, 0.04, 0.02), part(sphere, 0.15, -0.01, 0.02, 0.03, 0.04, 0.02)]); // muzzle + ears
+  _gShapes.headEyes = mergeGeometries([part(sphere, -0.055, 0.012, -0.13, 0.02, 0.02, 0.02), part(sphere, 0.055, 0.012, -0.13, 0.02, 0.02, 0.02)]);
+  _gShapes.bodyFur = mergeGeometries([part(sphere, 0, -0.37, 0.03, 0.30, 0.30, 0.2), part(sphere, 0, -0.62, 0.02, 0.22, 0.2, 0.17), // chest + belly
+    part(leg, -0.12, -0.84, 0, 1, 0.22, 1), part(leg, 0.12, -0.84, 0, 1, 0.22, 1)]);                                                // short legs
+  _gShapes.bodyChest = part(sphere, 0, -0.35, -0.14, 0.19, 0.2, 0.09);                                                              // lighter chest patch
+  _gShapes.bodyDark = mergeGeometries([part(sphere, -0.12, -0.97, -0.03, 0.07, 0.04, 0.09), part(sphere, 0.12, -0.97, -0.03, 0.07, 0.04, 0.09)]); // feet
+  _gShapes.limb = new THREE.CylinderGeometry(0.075, 0.055, 1, 8); // arm: thick at the top (shoulder), thinner at the wrist
+  _gShapes.ball = sphere; _gShapes.ready = true;
+  return _gShapes;
+}
+const _gDark = std(0x1c1614, { roughness: 1 }), _gSkin = std(0x4b3a32, { roughness: 1 }), _gEye = new THREE.MeshBasicMaterial({ color: 0xfaf6ee });
+function setGorillaColor(g, color) { g.fur.color.copy(color); g.chest.color.copy(color).offsetHSL(0, -0.05, 0.1); }
+function createGorilla(color) {
+  const S = gorillaShapes();
+  const fur = std(color.clone(), { roughness: 1 }), chest = std(color.clone(), { roughness: 1 });
+  const all = new THREE.Group(), root = new THREE.Group(), head = new THREE.Group();
+  head.add(new THREE.Mesh(S.headFur, fur), new THREE.Mesh(S.headDark, _gDark), new THREE.Mesh(S.headSkin, _gSkin), new THREE.Mesh(S.headEyes, _gEye));
+  root.add(head, new THREE.Mesh(S.bodyFur, fur), new THREE.Mesh(S.bodyChest, chest), new THREE.Mesh(S.bodyDark, _gDark));
+  all.add(root);
+  const arms = [], fists = [], shoulders = [];
+  for (let i = 0; i < 2; i++) {
+    const arm = new THREE.Mesh(S.limb, fur), fist = new THREE.Mesh(S.ball, fur), shoulder = new THREE.Mesh(S.ball, fur);
+    fist.scale.setScalar(0.085); shoulder.scale.setScalar(0.105);
+    all.add(arm, fist, shoulder); arms.push(arm); fists.push(fist); shoulders.push(shoulder);
+  }
+  const g = { all, root, head, fur, chest, arms, fists, shoulders };
+  setGorillaColor(g, color);
+  return g;
+}
+const _gr = new THREE.Vector3(), _gs = new THREE.Vector3(), _gd = new THREE.Vector3();
+// Puts the gorilla's head at `head`, turns it to face `yaw`, and stretches its arms out to the two hand positions.
+function updateGorilla(g, head, yaw, pitch, roll, pa, pb) {
+  g.root.position.copy(head); g.root.rotation.y = yaw; g.head.rotation.set(pitch, 0, roll);
+  _gr.set(Math.cos(yaw), 0, -Math.sin(yaw));                               // the gorilla's right-hand direction
+  const da = _gd.copy(pa).sub(head).dot(_gr), db = _gd.copy(pb).sub(head).dot(_gr);
+  const sides = da >= db ? [1, -1] : [-1, 1];                              // the hand further right uses the right shoulder
+  [pa, pb].forEach((hand, i) => {
+    _gs.set(head.x + _gr.x * 0.3 * sides[i], head.y - 0.22, head.z + _gr.z * 0.3 * sides[i]); // shoulder
+    g.shoulders[i].position.copy(_gs);
+    _gd.copy(_gs).sub(hand); const len = Math.max(_gd.length(), 0.01);       // from hand up to shoulder
+    g.arms[i].position.copy(hand).addScaledVector(_gd, 0.5);
+    g.arms[i].quaternion.setFromUnitVectors(UP, _gd.multiplyScalar(1 / len)); g.arms[i].scale.set(1, len, 1);
+    g.fists[i].position.copy(hand);
+  });
+}
+
 // ---------- Other players ----------
 const UP = new THREE.Vector3(0, 1, 0);
 const _rt = new THREE.Vector3(), _hp = new THREE.Vector3(), _hv = new THREE.Vector3(), _hq = new THREE.Quaternion(), _he = new THREE.Euler();
@@ -703,25 +761,23 @@ function makeTag(name) {
 }
 function addRemote(p) {
   if (remotes.has(p.id)) return;
-  const base = new THREE.Color().setHSL((parseInt(p.id, 10) * 0.137) % 1, 0.6, 0.55), mat = std(base.clone(), { roughness: 0.9 });
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), mat);
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.08), std(0x222222)); nose.position.set(0, -0.02, -0.15); head.add(nose);
-  const tag = makeTag(p.name); tag.position.y = 0.32; head.add(tag);
-  const hl = new THREE.Mesh(new THREE.SphereGeometry(HAND_RADIUS, 12, 10), mat), hr = hl.clone();
-  head.visible = hl.visible = hr.visible = false; // hidden until their first position arrives
-  scene.add(head, hl, hr);
-  remotes.set(p.id, { name: p.name, head, hl, hr, mat, base, tgt: null });
+  const base = new THREE.Color().setHSL((parseInt(p.id, 10) * 0.137) % 1, 0.6, 0.45);
+  const model = createGorilla(base);
+  const tag = makeTag(p.name); tag.position.set(0, 0.45, 0); model.root.add(tag);
+  model.all.visible = false; scene.add(model.all); // hidden until their first position arrives
+  // head/hl/hr only hold their smoothed positions; the gorilla is drawn from them each frame
+  remotes.set(p.id, { name: p.name, model, base, head: new THREE.Object3D(), hl: new THREE.Object3D(), hr: new THREE.Object3D(), tgt: null });
 }
 function removeRemote(id) {
   const r = remotes.get(id); if (!r) return;
-  scene.remove(r.head, r.hl, r.hr); r.head.children.forEach((c) => c.material?.map?.dispose?.());
+  scene.remove(r.model.all); r.model.root.children.forEach((c) => c.material?.map?.dispose?.());
   remotes.delete(id);
 }
 function clearRemotes() { [...remotes.keys()].forEach(removeRemote); }
 function setRemoteTarget(r, s) {
   if (!r.tgt) {
     r.head.position.set(s[0], s[1], s[2]); r.head.rotation.y = s[3]; r.hl.position.set(s[4], s[5], s[6]); r.hr.position.set(s[7], s[8], s[9]);
-    r.head.visible = r.hl.visible = r.hr.visible = true;
+    r.model.all.visible = true;
   }
   r.tgt = s;
 }
@@ -732,6 +788,7 @@ function updateRemotes(dt) {
     r.head.position.lerp(_rt.set(t[0], t[1], t[2]), k);
     r.head.rotation.y += (((t[3] - r.head.rotation.y + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * k;
     r.hl.position.lerp(_rt.set(t[4], t[5], t[6]), k); r.hr.position.lerp(_rt.set(t[7], t[8], t[9]), k);
+    updateGorilla(r.model, r.head.position, r.head.rotation.y, 0, 0, r.hl.position, r.hr.position);
   }
 }
 function sendMyState() { // head position, which way you face, and both hands
@@ -765,33 +822,21 @@ function onNetEvent(ev) {
 })();
 
 // ---------- Your own body, visible only in the mirror ----------
-const selfMat = std(0x3a2d24, { roughness: 1 });
-const selfHead = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), selfMat);
-const selfNose = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.08), std(0x222222)); selfNose.position.set(0, -0.02, -0.15); selfHead.add(selfNose);
-const selfTorso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.5, 0.2), selfMat);
-const selfArms = [0, 1].map(() => new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 1, 8), selfMat));
-const selfParts = [selfHead, selfNose, selfTorso, ...selfArms];
-selfParts.forEach((m) => m.layers.set(3)); // layer 3 is only drawn by the mirror's camera, never by your own eyes
-scene.add(selfHead, selfTorso, ...selfArms);
-const _sa = new THREE.Vector3(), _sb = new THREE.Vector3(), _sc = new THREE.Vector3(), _sr = new THREE.Vector3();
+const selfModel = createGorilla(new THREE.Color(0x3a2d24));
+selfModel.all.traverse((o) => o.layers.set(3)); // layer 3 is only drawn by the mirror's camera, never by your own eyes
+scene.add(selfModel.all);
+const _ha = new THREE.Vector3(), _hb = new THREE.Vector3(), _selfColor = new THREE.Color();
 function updateSelfAvatar() {
-  const show = !game; // only the lobby has a mirror
-  selfHead.visible = selfTorso.visible = selfArms[0].visible = selfArms[1].visible = show;
-  if (!show) return;
+  selfModel.all.visible = !game; // only the lobby has a mirror
+  if (game) return;
   camera.getWorldPosition(_hp); camera.getWorldQuaternion(_hq); _he.setFromQuaternion(_hq, 'YXZ');
-  selfMat.color.setHex(hands[0].baseColor);                                   // your chosen hand color
-  selfHead.quaternion.copy(_hq); selfHead.position.copy(_hp);
-  selfTorso.rotation.set(0, _he.y, 0); selfTorso.position.set(_hp.x, _hp.y - 0.45, _hp.z);
-  _sr.set(Math.cos(_he.y), 0, -Math.sin(_he.y));                              // your right-hand direction
+  setGorillaColor(selfModel, _selfColor.setHex(hands[0].baseColor)); // your chosen hand color
   hands.forEach((h, i) => {
-    if (h.mesh.visible) h.mesh.getWorldPosition(_sa);
-    else _sa.set(i ? 0.25 : -0.25, -0.35, -0.25).applyAxisAngle(UP, _he.y).add(_hp); // computer preview: hands rest by your sides
-    const side = _sb.copy(_sa).sub(_hp).dot(_sr) >= 0 ? 1 : -1;               // the shoulder on the same side as this hand
-    _sb.set(_hp.x + _sr.x * 0.22 * side, _hp.y - 0.28, _hp.z + _sr.z * 0.22 * side);
-    _sc.copy(_sa).sub(_sb); const len = Math.max(_sc.length(), 0.01);
-    const arm = selfArms[i]; arm.position.copy(_sb).addScaledVector(_sc, 0.5);
-    arm.quaternion.setFromUnitVectors(UP, _sc.multiplyScalar(1 / len)); arm.scale.set(1, len, 1);
+    const out = i ? _hb : _ha;
+    if (h.mesh.visible) h.mesh.getWorldPosition(out);
+    else out.set(i ? 0.25 : -0.25, -0.35, -0.25).applyAxisAngle(UP, _he.y).add(_hp); // computer preview: hands rest by your sides
   });
+  updateGorilla(selfModel, _hp, _he.y, _he.x, _he.z, _ha, _hb);
 }
 
 // ---------- The infection game ----------
@@ -824,7 +869,7 @@ camera.add(hud.mesh); // stays in front of you
 function refreshInfectionLooks() { // infected players (and your own hands) turn red
   const me = !!game && game.infected.has(net.id);
   for (const h of hands) h.baseColor = me ? 0xd32f2f : HAND_COLORS[colorIdx][1];
-  for (const [id, r] of remotes) r.mat.color.copy(game && game.infected.has(id) ? INFECTED_COLOR : r.base);
+  for (const [id, r] of remotes) setGorillaColor(r.model, game && game.infected.has(id) ? INFECTED_COLOR : r.base);
 }
 function teleport(x, z, face) {
   rig.position.set(x, world.groundY(x, z) - BODY_DROP, z); vel.set(0, 0, 0);
