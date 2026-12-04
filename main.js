@@ -3,6 +3,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { SERVER_URL } from './config.js';
 import { Net } from './net.js';
 import { buildForest } from './forest.js';
+import { buildCaves } from './caves.js';
 import { pushOutOfPoly } from './physics.js';
 
 // =====================================================================
@@ -201,8 +202,8 @@ let lastSend = 0;
 const remotes = new Map();    // other players: id -> avatar
 let roomInfo = null;          // what the server says about your room: phase, map choices, countdown
 let game = null;              // the game you are playing right now (null = you are in the lobby)
-let forest = null;            // the Forest map, built the first time it is needed
-const FOREST_X = 300;         // the Forest is built far from the lobby so the two never overlap
+const maps = {};              // maps are built the first time they are needed
+let activeMap = null;         // the map you are playing on right now
 
 // ---------- Player name (set once, then locked) ----------
 const NAME_KEY = 'gorlas.playerName';
@@ -358,7 +359,7 @@ async function joinFlow(request) {
   roomInfo = { phase: r.phase, at: performance.now(), total: 30, secs: null, players: 1, min: 2 };
   if (r.lobby) applyLobbyInfo(r.lobby);
   if (r.phase !== 'lobby') roomInfo.phase = r.phase;   // a game is already running: you join the next round
-  ensureForest();
+  setTimeout(() => Object.keys(MAP_BUILDERS).forEach(ensureMap), 0); // get the maps ready while you wait
   compPage = 'room'; compMsg = ''; lastSend = 0;
 }
 function pressComputer(id) {
@@ -446,7 +447,7 @@ const statusBar = makePanel(3.6, 0.36, 1024, (g, w, h) => {
   let line1 = best && best[1] > 0 ? `Leading: ${best[0]} (${best[1]})` : 'Leading: nobody yet', line2, frac = 0;
   if (!currentRoom) {
     const left = Math.max(0, (roundEndsAt - now) / 1000); frac = Math.min(1, left / ROUND_SECONDS);
-    line2 = `practice vote, new maps in ${Math.ceil(left)}s. Join a room to play!`;
+    line2 = `vote to practice a map alone, or join a room (new maps in ${Math.ceil(left)}s)`;
   } else if (!roomInfo || roomInfo.phase === 'lobby') {
     if (roomInfo && roomInfo.secs != null) { const left = Math.max(0, roomInfo.secs - (now - roomInfo.at) / 1000); frac = Math.min(1, left / (roomInfo.total || 30)); line2 = `game starts in ${Math.ceil(left)}s`; }
     else line2 = `waiting for players (${roomInfo ? roomInfo.players : 1}/${roomInfo ? roomInfo.min : 2})`;
@@ -475,7 +476,9 @@ function castVote(slot) {
   }
   if (myVote >= 0) votes[offered[myVote]]--;
   votes[offered[slot]]++; myVote = slot;
-  slotPanels.forEach((p) => p.redraw()); lastSecond = -1; return true;
+  slotPanels.forEach((p) => p.redraw()); lastSecond = -1;
+  startLocalGame(offered[slot]); // you are the only voter, so your pick wins and you go there to practice
+  return true;
 }
 function setHover(slot) { if (slot !== hoverSlot) { hoverSlot = slot; slotPanels.forEach((p) => p.redraw()); } }
 startNewRound(performance.now());
@@ -493,7 +496,12 @@ function leaveRoomLocal(msg) {
   if (game) returnToLobby();
   startNewRound(performance.now()); compMsg = msg;
 }
-function ensureForest() { if (!forest) { forest = buildForest(FOREST_X, 0); forest.group.visible = false; scene.add(forest.group); } }
+// Each map is built far from the lobby (and from the other maps) so they never overlap.
+const MAP_BUILDERS = { Forest: () => buildForest(300, 0), Caves: () => buildCaves(600, 0) };
+function ensureMap(name) {
+  if (!maps[name]) { maps[name] = MAP_BUILDERS[name](); maps[name].group.visible = false; scene.add(maps[name].group); }
+  return maps[name];
+}
 
 // ---------- Floating dust ----------
 const DUST = 150, dustPos = new Float32Array(DUST * 3);
@@ -749,21 +757,24 @@ function onNetEvent(ev) {
 // ---------- The infection game ----------
 // The server runs the game: it picks who is infected, checks tags, and ends it when everyone is infected or after 5 minutes.
 const INFECTED_COLOR = new THREE.Color(0xd32f2f);
-const MAP_BUILT = { Forest: true };   // maps that exist so far; any other winner plays the Forest for now
-let hudSec = -1;
+let hudSec = -1, exitHold = 0;
 const hud = makePanel(0.7, 0.2, 512, (g, w, h) => {
   g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(0, 0, w, h);
   if (!game) return;
   g.textAlign = 'center';
   const me = game.infected.has(net.id), left = Math.max(0, Math.ceil((game.endsAt - performance.now()) / 1000));
-  const healthy = [...game.ids].filter((id) => !game.infected.has(id)).length;
+  const healthy = [...game.ids].filter((id) => !game.infected.has(id)).length, clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   if (game.over) {
     g.fillStyle = '#ffe082'; g.font = 'bold 44px sans-serif'; g.fillText(game.result, w / 2, 70);
     g.fillStyle = '#fff'; g.font = '30px sans-serif'; g.fillText('returning to the lobby...', w / 2, 115);
+  } else if (game.local) {
+    g.fillStyle = '#9fe8c0'; g.font = 'bold 48px sans-serif'; g.fillText(`PRACTICE: ${game.map}`, w / 2, 58);
+    g.fillStyle = '#fff'; g.font = 'bold 32px sans-serif'; g.fillText(clock, w / 2, 104);
+    g.fillStyle = '#ffe082'; g.font = '24px sans-serif'; g.fillText('hold both grips to go back to the lobby', w / 2, 136);
   } else {
     g.fillStyle = me ? '#ff8a80' : '#9fe8c0'; g.font = 'bold 48px sans-serif'; g.fillText(me ? 'INFECTED: tag others!' : 'HEALTHY: run!', w / 2, 58);
     g.fillStyle = '#fff'; g.font = 'bold 32px sans-serif';
-    g.fillText(`${healthy} healthy   ${game.infected.size} infected   ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`, w / 2, 104);
+    g.fillText(`${healthy} healthy   ${game.infected.size} infected   ${clock}`, w / 2, 104);
     if (game.note) { g.fillStyle = '#ffe082'; g.font = '24px sans-serif'; g.fillText(game.note, w / 2, 136); }
   }
 });
@@ -781,21 +792,26 @@ function teleport(x, z, face) {
   for (const h of hands) h.hasLast = false;
   lastSend = 0;
 }
+// Moves you onto a map. A map that is not built yet plays the Forest instead.
+function enterMap(name, spotIndex, extra) {
+  const real = MAP_BUILDERS[name] ? name : 'Forest', m = ensureMap(real);
+  m.group.visible = true; activeMap = m; world = m.world; applyAtmosphere();
+  const spot = m.spawns[spotIndex % m.spawns.length]; teleport(spot.x, spot.z, m.center);
+  game = { map: real, over: false, result: '', lastTry: new Map(), note: real === name ? '' : `${name} is not built yet, playing ${real}`, ...extra };
+  hud.mesh.visible = true; hudSec = -1; refreshInfectionLooks(); hud.redraw();
+}
 function startGame(ev) {
   if (!currentRoom) return;
   roomInfo = { ...(roomInfo || {}), phase: 'playing', at: performance.now() };
   slotPanels.forEach((p) => p.redraw()); lastSecond = -1;
   if (!ev.players.includes(net.id)) return;               // you joined late: wait in the lobby for the next round
-  ensureForest(); forest.group.visible = true;
-  world = forest.world; applyAtmosphere();
-  const spot = forest.spawns[ev.players.indexOf(net.id) % forest.spawns.length];
-  teleport(spot.x, spot.z, forest.center);
-  game = {
-    map: MAP_BUILT[ev.map] ? ev.map : 'Forest', ids: new Set(ev.players), infected: new Set(ev.infected), over: false, result: '',
-    endsAt: performance.now() + ev.secs * 1000, lastTry: new Map(), note: MAP_BUILT[ev.map] ? '' : `${ev.map} is not built yet, playing Forest`,
-  };
-  hud.mesh.visible = true; hudSec = -1; refreshInfectionLooks(); hud.redraw();
+  enterMap(ev.map, ev.players.indexOf(net.id), { ids: new Set(ev.players), infected: new Set(ev.infected), endsAt: performance.now() + ev.secs * 1000 });
   if (game.infected.has(net.id)) for (const h of hands) pulse(h, 1, 300);
+}
+// Voting while you are not in a room sends you to that map alone, to practice.
+function startLocalGame(name) {
+  if (game) return;
+  enterMap(name, 0, { local: true, ids: new Set(['me']), infected: new Set(), endsAt: performance.now() + 300000 });
 }
 function markInfected(ev) {
   if (!game) return;
@@ -812,7 +828,7 @@ function endGame(ev) {
 function returnToLobby() {
   if (!game) return;
   game = null; hud.mesh.visible = false;
-  world = lobbyWorld; applyAtmosphere(); if (forest) forest.group.visible = false;
+  world = lobbyWorld; applyAtmosphere(); if (activeMap) activeMap.group.visible = false; activeMap = null;
   teleport((Math.random() - 0.5) * 3, 3.5, { x: 0, z: 0 });
   refreshInfectionLooks();
 }
@@ -906,6 +922,11 @@ renderer.setAnimationLoop((time) => {
     rig.position.addScaledVector(_fwd, f * 2.5 * dt).addScaledVector(_right, s * 2.5 * dt);
   }
   if (!renderer.xr.isPresenting) { const B = world.bounds; rig.position.x = THREE.MathUtils.clamp(rig.position.x, B.minX + 0.4, B.maxX - 0.4); rig.position.z = THREE.MathUtils.clamp(rig.position.z, B.minZ + 0.4, B.maxZ - 0.4); }
+  if (game && game.local) {
+    const both = renderer.xr.isPresenting ? hands.every((h) => h.src?.gamepad?.buttons[1]?.pressed) : !!keys.Escape;
+    exitHold = both ? exitHold + dt : 0;
+    if (exitHold > 1.2 || now >= game.endsAt) { exitHold = 0; returnToLobby(); }
+  }
   if (game) { checkTags(now); const hs = Math.ceil((game.endsAt - now) / 1000); if (hs !== hudSec) { hudSec = hs; hud.redraw(); } }
   updateRemotes(dt);
   if (currentRoom && now - lastSend > 66) { lastSend = now; sendMyState(); }
