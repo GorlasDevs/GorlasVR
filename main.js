@@ -32,6 +32,17 @@ scene.add(rig);
 const ROOM = { w: 12, d: 12, h: 4 };
 
 // ---------- Helpers ----------
+// Players with these names get a rainbow name (name tags, the computer screen).
+const RAINBOW_NAMES = ['SILVERBERRY', 'TEST'];
+const isRainbow = (n) => RAINBOW_NAMES.includes(String(n).toUpperCase());
+// Draws text centered at cx. Set the font, size and textAlign = 'center' first. Rainbow names shift color over time.
+function fillName(g, text, cx, y) {
+  if (!isRainbow(text)) { g.fillText(text, cx, y); return; }
+  const t = performance.now() / 1000, prev = g.textAlign; g.textAlign = 'left';
+  let x = cx - g.measureText(text).width / 2;
+  [...text].forEach((ch, i) => { g.fillStyle = `hsl(${(i * 40 + t * 120) % 360}, 90%, 60%)`; g.fillText(ch, x, y); x += g.measureText(ch).width; });
+  g.textAlign = prev;
+}
 const at = (m, x, y, z) => { m.position.set(x, y, z); return m; }; // (three.js position is read-only, so set it, don't assign it)
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0.1, ...o });
 function box(w, h, d, mat, x, y, z, parent = scene) {
@@ -290,7 +301,7 @@ const screen = makePanel(1.1, 0.65, 1024, (g, w, h) => {
   if (compMsg) { g.fillStyle = '#ff8a80'; g.font = 'bold 28px sans-serif'; g.textAlign = 'right'; g.fillText(compMsg, w - 40, 92); }
   g.textAlign = 'center';
   const title = (t, y = 190) => { g.fillStyle = '#a8d8c0'; g.font = '40px sans-serif'; g.fillText(t, w / 2, y); };
-  const big = (t, y) => { g.fillStyle = '#fff'; g.font = 'bold 100px sans-serif'; g.fillText(t, w / 2, y); };
+  const big = (t, y) => { g.fillStyle = '#fff'; g.font = 'bold 100px sans-serif'; fillName(g, t, w / 2, y); };
   const note = (t, y, col = '#ffe082', px = 38) => { g.fillStyle = col; g.font = `bold ${px}px sans-serif`; g.fillText(t, w / 2, y); };
   if (compPage === 'room') {
     if (!net.configured) { title('Online play is not set up yet.', 250); title('Add your server address in config.js.', 310); }
@@ -329,7 +340,7 @@ const screen = makePanel(1.1, 0.65, 1024, (g, w, h) => {
     if (b.small) { g.font = 'bold 38px sans-serif'; g.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 13); }
     else {
       g.font = 'bold 64px sans-serif'; g.fillText(b.label, b.x + b.w / 2, b.y + 88);
-      g.font = 'bold 36px sans-serif'; g.fillStyle = '#9fe8c0'; g.fillText(b.sub, b.x + b.w / 2, b.y + 145);
+      g.font = 'bold 36px sans-serif'; g.fillStyle = '#9fe8c0'; fillName(g, b.sub, b.x + b.w / 2, b.y + 145);
       if (b.id === 'color') { g.fillStyle = '#' + HAND_COLORS[colorIdx][1].toString(16).padStart(6, '0'); g.fillRect(b.x + b.w - 70, b.y + 20, 44, 44); g.strokeStyle = '#fff'; g.lineWidth = 3; g.strokeRect(b.x + b.w - 70, b.y + 20, 44, 44); }
     }
   }
@@ -754,10 +765,16 @@ const UP = new THREE.Vector3(0, 1, 0);
 const _rt = new THREE.Vector3(), _hp = new THREE.Vector3(), _hv = new THREE.Vector3(), _hq = new THREE.Quaternion(), _he = new THREE.Euler();
 function makeTag(name) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 128;
-  const g = c.getContext('2d'); g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 0, 512, 128);
-  g.fillStyle = '#fff'; g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; g.fillText(name || '?', 256, 90);
-  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); sp.scale.set(0.5, 0.125, 1); return sp;
+  const g = c.getContext('2d'), tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const draw = () => {
+    g.clearRect(0, 0, 512, 128); g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 0, 512, 128);
+    g.fillStyle = '#fff'; g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; fillName(g, name || '?', 256, 90);
+    tex.needsUpdate = true;
+  };
+  draw();
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); sp.scale.set(0.5, 0.125, 1);
+  if (isRainbow(name)) sp.userData.animate = draw; // rainbow tags are redrawn a few times a second
+  return sp;
 }
 function addRemote(p) {
   if (remotes.has(p.id)) return;
@@ -766,7 +783,7 @@ function addRemote(p) {
   const tag = makeTag(p.name); tag.position.set(0, 0.45, 0); model.root.add(tag);
   model.all.visible = false; scene.add(model.all); // hidden until their first position arrives
   // head/hl/hr only hold their smoothed positions; the gorilla is drawn from them each frame
-  remotes.set(p.id, { name: p.name, model, base, head: new THREE.Object3D(), hl: new THREE.Object3D(), hr: new THREE.Object3D(), tgt: null });
+  remotes.set(p.id, { name: p.name, tag, tagAt: 0, model, base, head: new THREE.Object3D(), hl: new THREE.Object3D(), hr: new THREE.Object3D(), tgt: null });
 }
 function removeRemote(id) {
   const r = remotes.get(id); if (!r) return;
@@ -784,6 +801,7 @@ function setRemoteTarget(r, s) {
 function updateRemotes(dt) {
   const k = 1 - Math.exp(-dt * 15);
   for (const r of remotes.values()) {
+    if (r.tag.userData.animate && performance.now() - r.tagAt > 120) { r.tagAt = performance.now(); r.tag.userData.animate(); }
     const t = r.tgt; if (!t) continue;
     r.head.position.lerp(_rt.set(t[0], t[1], t[2]), k);
     r.head.rotation.y += (((t[3] - r.head.rotation.y + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * k;
