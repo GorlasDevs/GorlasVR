@@ -431,6 +431,27 @@ fetch('./motd.txt?v=' + Date.now()).then((r) => (r.ok ? r.text() : Promise.rejec
   .then((t) => { const [first, ...rest] = t.trim().split('\n'); motdDate = first; motdText = rest.join('\n').trim() || motdText; motd.redraw(); })
   .catch(() => {});
 
+// ---------- Release info board (back wall, left of the message of the day) ----------
+// Edit info.txt in the repo to change these dates without touching the code.
+const info = { release: 'February 1st, 2027', update: 'November 30th, 2026' };
+const infoBoard = makePanel(1.9, 1.1, 768, (g, w, h) => {
+  g.fillStyle = '#10202a'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#44ffaa'; g.lineWidth = 6; g.strokeRect(10, 10, w - 20, h - 20);
+  g.textAlign = 'center';
+  g.fillStyle = '#44ffaa'; g.font = 'bold 56px sans-serif'; g.fillText('GORLAS', w / 2, 90);
+  g.fillStyle = '#a8d8c0'; g.font = '34px sans-serif'; g.fillText('RELEASE DATE', w / 2, 170);
+  g.fillStyle = '#ffffff'; g.font = 'bold 52px sans-serif'; g.fillText(info.release, w / 2, 235);
+  g.fillStyle = '#a8d8c0'; g.font = '34px sans-serif'; g.fillText('LATEST UPDATE', w / 2, 325);
+  g.fillStyle = '#ffe082'; g.font = 'bold 52px sans-serif'; g.fillText(info.update, w / 2, 390);
+});
+infoBoard.mesh.position.set(-3.9, 2.1, -ROOM.d / 2 + 0.13); scene.add(infoBoard.mesh);
+box(2.0, 1.2, 0.05, std(0x263238), -3.9, 2.1, -ROOM.d / 2 + 0.09);
+fetch('./info.txt?v=' + Date.now()).then((r) => (r.ok ? r.text() : Promise.reject()))
+  .then((t) => {
+    for (const line of t.split('\n')) { const m = line.match(/^\s*(release|update)\s*:\s*(.+)$/i); if (m) info[m[1].toLowerCase()] = m[2].trim(); }
+    infoBoard.redraw();
+  }).catch(() => {});
+
 // ---------- Station 3: Map voting (right wall) ----------
 const ALL_MAPS = ['Forest', 'Caves', 'Monk.co', 'Canyon', 'Beach'];
 const MAP_COLORS = { Forest: ['#2e7d32', '#0f3a14'], Caves: ['#6d4c41', '#2a1c17'], 'Monk.co': ['#f9a825', '#5a3b00'], Canyon: ['#d84315', '#4a1608'], Beach: ['#29b6f6', '#0b3a52'] };
