@@ -12,13 +12,16 @@ const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'names.json');
 
 // Names are remembered in a JSON file. NOTE: on free hosting this file can be wiped when the server restarts.
 function fileStore(file) {
-  let data = { names: {}, tokens: {} };
+  let data = { names: {}, tokens: {}, wallets: {} };
   try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { /* first run */ }
+  data.names = data.names || {}; data.tokens = data.tokens || {}; data.wallets = data.wallets || {};
   const save = () => { try { fs.writeFileSync(file, JSON.stringify(data)); } catch (e) { console.error('could not save names:', e.message); } };
   return {
     nameOfToken: (t) => data.tokens[t] || null,
     ownerOfName: (n) => data.names[n] || null,
     claim(n, t) { data.names[n] = t; data.tokens[t] = n; save(); },
+    walletOf: (t) => data.wallets[t] || null,
+    saveWallet(t, w) { data.wallets[t] = w; save(); },
   };
 }
 
