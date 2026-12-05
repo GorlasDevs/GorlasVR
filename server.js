@@ -36,7 +36,7 @@ const server = http.createServer((req, res) => { // health check for the hosting
 });
 const wss = new WebSocketServer({
   server,
-  maxPayload: 2048,
+  maxPayload: 16384, // voice chat offers are a few KB
   verifyClient: ({ origin }) => !ALLOWED_ORIGIN || origin === ALLOWED_ORIGIN,
 });
 
