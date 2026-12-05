@@ -276,4 +276,21 @@ lobby.disconnect(c3.c);
   back.say({ t: 'claim_daily' });
   assert.strictEqual(back.last('wallet').wallet.pebbles, 10, 'a day later the next reward can be claimed');
 }
+
+// ----- voice chat set-up messages only travel between players in the same room -----
+{
+  clock += 1000;
+  const a1 = player(T(1300), '4.4.4.1'), b1 = player(T(1301), '4.4.4.2'), c1 = player(T(1302), '4.4.4.3');
+  for (const [p, n] of [[a1, 'VOICEA'], [b1, 'VOICEB'], [c1, 'VOICEC']]) p.say({ t: 'claim', name: n });
+  a1.say({ t: 'private', code: '6001' }); b1.say({ t: 'private', code: '6001' }); c1.say({ t: 'private', code: '6002' });
+  const offer = { type: 'offer', sdp: 'v=0 fake offer' };
+  b1.say({ t: 'rtc', to: a1.c.id, data: offer });
+  assert.deepStrictEqual(a1.last('rtc'), { t: 'rtc', from: b1.c.id, data: offer }, 'offers reach the other player in the room');
+  c1.say({ t: 'rtc', to: a1.c.id, data: offer });
+  assert.strictEqual(a1.inbox.filter((m) => m.t === 'rtc').length, 1, 'players in other rooms cannot send voice set-up messages');
+  b1.say({ t: 'rtc', to: a1.c.id, data: { type: 'offer', sdp: 'x'.repeat(13000) } });
+  b1.say({ t: 'rtc', to: a1.c.id, data: { type: 'evil', sdp: 'y' } });
+  b1.say({ t: 'rtc', to: '99999', data: offer });
+  assert.strictEqual(a1.inbox.filter((m) => m.t === 'rtc').length, 1, 'oversized, malformed or misaddressed messages are dropped');
+}
 console.log('all tests passed', lobby.stats());
