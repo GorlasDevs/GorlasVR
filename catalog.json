@@ -13,13 +13,13 @@
       "id": "top_hat",
       "name": "Top Hat",
       "slot": "hat",
-      "price": 40
+      "price": 50
     },
     {
       "id": "beanie",
       "name": "Beanie",
       "slot": "hat",
-      "price": 10
+      "price": 50
     },
     {
       "id": "halo",
@@ -43,13 +43,13 @@
       "id": "wizard_hat",
       "name": "Wizard Hat",
       "slot": "hat",
-      "price": 40
+      "price": 50
     },
     {
       "id": "crown",
       "name": "Crown",
       "slot": "hat",
-      "price": 80
+      "price": 100
     },
     {
       "id": "baseball_cap",
@@ -85,31 +85,31 @@
       "id": "headphones",
       "name": "Headphones",
       "slot": "ears",
-      "price": 25
+      "price": 20
     },
     {
       "id": "sunglasses",
       "name": "Sunglasses",
       "slot": "face",
-      "price": 15
+      "price": 10
     },
     {
       "id": "bow",
       "name": "Bow",
       "slot": "side",
-      "price": 15
+      "price": 10
     },
     {
       "id": "flower",
       "name": "Flower",
       "slot": "side",
-      "price": 15
+      "price": 10
     },
     {
       "id": "duck_floatie",
       "name": "Duck Floatie",
       "slot": "body",
-      "price": 25
+      "price": 20
     },
     {
       "id": "antenna",
@@ -133,7 +133,7 @@
         "beanie",
         "sunglasses"
       ],
-      "price": 28
+      "price": 30
     },
     {
       "id": "royal",
@@ -143,7 +143,7 @@
         "halo",
         "bow"
       ],
-      "price": 115
+      "price": 110
     },
     {
       "id": "adventurer",
@@ -154,11 +154,11 @@
         "cowboy_hat",
         "bucket_hat"
       ],
-      "price": 110
+      "price": 90
     },
     {
       "id": "magic",
-      "name": "Magic Show",
+      "name": "Magic Bundle",
       "items": [
         "top_hat",
         "wizard_hat",
@@ -176,7 +176,7 @@
         "baseball_cap",
         "headband"
       ],
-      "price": 55
+      "price": 50
     }
   ]
 }
