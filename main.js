@@ -4,6 +4,7 @@ import { Reflector } from 'three/addons/objects/Reflector.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SERVER_URL } from './config.js';
 import { Net } from './net.js';
+import { Voice } from './voice.js';
 import { buildForest } from './forest.js';
 import { buildCaves } from './caves.js';
 import { pushOutOfPoly } from './physics.js';
@@ -221,6 +222,15 @@ let colorIdx = 0, turnIdx = 0, compPage = 'menu', compHover = '', compMsg = '', 
 
 // ---------- Online state (see net.js and the server/ folder) ----------
 const net = new Net(SERVER_URL, (ev) => onNetEvent(ev));
+const voice = new Voice((to, data) => net.send({ t: 'rtc', to, data })); // voice chat (see voice.js)
+const micBtn = document.getElementById('micbtn'); // the button on the page, for allowing the microphone before you put the headset on
+function updateMicButton() {
+  if (!micBtn) return;
+  micBtn.textContent = voice.blocked ? 'Microphone blocked: allow it in the browser' : voice.mode === 'OFF' ? 'Microphone is off. Click to turn it on' : `Microphone: ${voice.mode === 'OPEN' ? 'open mic' : 'push to talk'}. Click to change`;
+}
+if (micBtn) { if (!voice.supported) micBtn.style.display = 'none'; micBtn.onclick = () => { voice.unlock(); voice.cycleMode().then(updateMicButton); }; }
+voice.autoStart().then(updateMicButton); updateMicButton();
+addEventListener('pointerdown', () => voice.unlock()); // browsers only allow sound after a click
 let currentRoom = null;       // { code, public } while you are in a room
 let privDraft = '';           // digits typed for a private room
 let netBusy = false;          // true while waiting for the server
@@ -301,10 +311,11 @@ function compButtons() {
     return [...keys, back(505, 80)];
   }
   return [
-    { id: 'room', label: 'ROOM', sub: currentRoom ? 'room ' + currentRoom.code : 'not in a room', x: 40, y: 150, w: 450, h: 190 },
-    { id: 'account', label: 'ACCOUNT', sub: playerName || 'set your name', x: 534, y: 150, w: 450, h: 190 },
-    { id: 'color', label: 'COLOR', sub: HAND_COLORS[colorIdx][0], x: 40, y: 370, w: 450, h: 190 },
-    { id: 'turn', label: 'TURN', sub: TURN_MODES[turnIdx], x: 534, y: 370, w: 450, h: 190 }];
+    { id: 'room', label: 'ROOM', sub: currentRoom ? 'room ' + currentRoom.code : 'not in a room', x: 40, y: 150, w: 300, h: 190 },
+    { id: 'account', label: 'ACCOUNT', sub: playerName || 'set your name', x: 362, y: 150, w: 300, h: 190 },
+    { id: 'color', label: 'COLOR', sub: HAND_COLORS[colorIdx][0], x: 684, y: 150, w: 300, h: 190 },
+    { id: 'turn', label: 'TURN', sub: TURN_MODES[turnIdx], x: 40, y: 370, w: 300, h: 190 },
+    { id: 'mic', label: 'MIC', sub: voice.blocked ? 'BLOCKED' : voice.muted ? 'MUTED' : { OFF: 'OFF', OPEN: 'OPEN MIC', PUSH: 'PUSH TO TALK' }[voice.mode], x: 362, y: 370, w: 300, h: 190 }];
 }
 const screen = makePanel(1.1, 0.65, 1024, (g, w, h) => {
   g.fillStyle = '#04120c'; g.fillRect(0, 0, w, h);
@@ -352,8 +363,8 @@ const screen = makePanel(1.1, 0.65, 1024, (g, w, h) => {
     g.fillStyle = '#ffffff';
     if (b.small) { g.font = 'bold 38px sans-serif'; g.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 13); }
     else {
-      g.font = 'bold 64px sans-serif'; g.fillText(b.label, b.x + b.w / 2, b.y + 88);
-      g.font = 'bold 36px sans-serif'; g.fillStyle = '#9fe8c0'; fillName(g, b.sub, b.x + b.w / 2, b.y + 145);
+      g.font = 'bold 54px sans-serif'; g.fillText(b.label, b.x + b.w / 2, b.y + 88);
+      g.font = 'bold 32px sans-serif'; g.fillStyle = '#9fe8c0'; fillName(g, b.sub, b.x + b.w / 2, b.y + 145);
       if (b.id === 'color') { g.fillStyle = '#' + HAND_COLORS[colorIdx][1].toString(16).padStart(6, '0'); g.fillRect(b.x + b.w - 70, b.y + 20, 44, 44); g.strokeStyle = '#fff'; g.lineWidth = 3; g.strokeRect(b.x + b.w - 70, b.y + 20, 44, 44); }
     }
   }
@@ -383,6 +394,7 @@ async function joinFlow(request) {
   if (!r.ok) { compMsg = r.error || 'could not join'; return; }
   currentRoom = { code: r.room, public: r.public };
   clearRemotes(); r.players.forEach(addRemote);
+  voice.closeAll(); voice.selfId = net.id; r.players.forEach((p) => voice.connectTo(p.id)); // start voice chat with everyone already here
   roomInfo = { phase: r.phase, at: performance.now(), total: 30, secs: null, players: 1, min: 2 };
   if (r.lobby) applyLobbyInfo(r.lobby);
   if (r.phase !== 'lobby') roomInfo.phase = r.phase;   // a game is already running: you join the next round
@@ -408,6 +420,10 @@ function pressComputer(id) {
   else if (id === 'back') compPage = compPage === 'private' ? 'room' : 'menu';
   else if (id === 'color') { colorIdx = (colorIdx + 1) % HAND_COLORS.length; for (const h of hands) h.baseColor = HAND_COLORS[colorIdx][1]; shopArea.refresh(); }
   else if (id === 'turn') turnIdx = (turnIdx + 1) % TURN_MODES.length;
+  else if (id === 'mic') { // off -> open mic -> push to talk -> off
+    voice.unlock();
+    voice.cycleMode().then((ok) => { compMsg = ok || voice.mode === 'OFF' ? '' : 'microphone blocked: allow it in the browser'; screen.redraw(); updateMicButton(); });
+  }
   compHover = ''; screen.redraw();
 }
 const chair = new THREE.Group(); chair.position.set(0, 0, 0.9); computer.add(chair);
@@ -549,7 +565,7 @@ function applyLobbyInfo(info) {
   slotPanels.forEach((p) => p.redraw()); lastSecond = -1;
 }
 function leaveRoomLocal(msg) {
-  currentRoom = null; roomInfo = null; clearRemotes();
+  currentRoom = null; roomInfo = null; clearRemotes(); voice.closeAll();
   if (game) returnToLobby();
   startNewRound(performance.now()); compMsg = msg;
 }
@@ -578,6 +594,7 @@ for (let i = 0; i < 2; i++) {
   laser.scale.z = 1.5; ctrl.add(laser);
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(HAND_RADIUS, 16, 16), std(HAND_COLORS[colorIdx][1], { roughness: 1 }));
   mesh.visible = false; rig.add(mesh);             // the visible "gorilla hand" (follows the virtual hand)
+  ctrl.addEventListener('selectstart', () => voice.unlock());
   const h = { ctrl, grip, laser, mesh, src: null, last: new THREE.Vector3(), hasLast: false, baseColor: HAND_COLORS[colorIdx][1], touching: false, wasTouching: false, trigWas: false, snapReady: true };
   ctrl.addEventListener('connected', (e) => { h.src = e.data; });
   ctrl.addEventListener('disconnected', () => { h.src = null; });
@@ -740,7 +757,7 @@ function locomotion(dt) {
 
 // ---------- Desktop preview (Chromebook, no headset) ----------
 const keys = {}; let yaw = 0, pitch = 0, dragging = false;
-addEventListener('keydown', (e) => { keys[e.code] = true; }); addEventListener('keyup', (e) => { keys[e.code] = false; });
+addEventListener('keydown', (e) => { keys[e.code] = true; if (e.code === 'KeyM' && !e.repeat) voice.toggleMute(); voice.unlock(); }); addEventListener('keyup', (e) => { keys[e.code] = false; });
 renderer.domElement.addEventListener('pointerdown', () => { dragging = true; });
 addEventListener('pointerup', () => { dragging = false; });
 addEventListener('pointermove', (e) => { if (dragging && !renderer.xr.isPresenting) { yaw -= e.movementX * 0.004; pitch = THREE.MathUtils.clamp(pitch - e.movementY * 0.004, -1.2, 1.2); } });
@@ -829,6 +846,20 @@ function updateGorilla(g, head, yaw, pitch, roll, pa, pb) {
 // ---------- Other players ----------
 const UP = new THREE.Vector3(0, 1, 0);
 const _rt = new THREE.Vector3(), _hp = new THREE.Vector3(), _hv = new THREE.Vector3(), _hq = new THREE.Quaternion(), _he = new THREE.Euler();
+// A little microphone icon. color: its color; slash: draw a line through it.
+function drawMic(g, cx, cy, s, color, slash) {
+  g.strokeStyle = color; g.fillStyle = color; g.lineWidth = s * 0.12; g.lineCap = 'round';
+  g.beginPath(); g.arc(cx, cy - s * 0.25, s * 0.26, Math.PI, 0); g.lineTo(cx + s * 0.26, cy + s * 0.1); g.arc(cx, cy + s * 0.1, s * 0.26, 0, Math.PI); g.closePath(); g.fill();
+  g.beginPath(); g.arc(cx, cy + s * 0.1, s * 0.42, 0, Math.PI); g.stroke();
+  g.beginPath(); g.moveTo(cx, cy + s * 0.52); g.lineTo(cx, cy + s * 0.7); g.moveTo(cx - s * 0.22, cy + s * 0.7); g.lineTo(cx + s * 0.22, cy + s * 0.7); g.stroke();
+  if (slash) { g.strokeStyle = '#ff5252'; g.lineWidth = s * 0.1; g.beginPath(); g.moveTo(cx - s * 0.5, cy - s * 0.6); g.lineTo(cx + s * 0.5, cy + s * 0.75); g.stroke(); }
+}
+function makeMicIcon() { // shown over a player while they are talking
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'); drawMic(g, 64, 60, 96, '#44ff88', false);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); sp.scale.set(0.13, 0.13, 1); return sp;
+}
 function makeTag(name) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 128;
   const g = c.getContext('2d'), tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
@@ -848,9 +879,10 @@ function addRemote(p) {
   const model = createGorilla(base);
   setGorillaOutfit(model, p.outfit);
   const tag = makeTag(p.name); tag.position.set(0, 0.45, 0); model.root.add(tag);
+  const mic = makeMicIcon(); mic.position.set(0, 0.62, 0); mic.visible = false; model.root.add(mic);
   model.all.visible = false; scene.add(model.all); // hidden until their first position arrives
   // head/hl/hr only hold their smoothed positions; the gorilla is drawn from them each frame
-  remotes.set(p.id, { name: p.name, tag, tagAt: 0, model, base, head: new THREE.Object3D(), hl: new THREE.Object3D(), hr: new THREE.Object3D(), tgt: null });
+  remotes.set(p.id, { name: p.name, tag, mic, tagAt: 0, model, base, head: new THREE.Object3D(), hl: new THREE.Object3D(), hr: new THREE.Object3D(), tgt: null });
 }
 function removeRemote(id) {
   const r = remotes.get(id); if (!r) return;
@@ -867,13 +899,15 @@ function setRemoteTarget(r, s) {
 }
 function updateRemotes(dt) {
   const k = 1 - Math.exp(-dt * 15);
-  for (const r of remotes.values()) {
+  for (const [id, r] of remotes) {
     if (r.tag.userData.animate && performance.now() - r.tagAt > 120) { r.tagAt = performance.now(); r.tag.userData.animate(); }
     const t = r.tgt; if (!t) continue;
     r.head.position.lerp(_rt.set(t[0], t[1], t[2]), k);
     r.head.rotation.y += (((t[3] - r.head.rotation.y + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * k;
     r.hl.position.lerp(_rt.set(t[4], t[5], t[6]), k); r.hr.position.lerp(_rt.set(t[7], t[8], t[9]), k);
     updateGorilla(r.model, r.head.position, r.head.rotation.y, 0, 0, r.hl.position, r.hr.position);
+    voice.setPos(id, r.head.position);                // their voice comes from their gorilla
+    r.mic.visible = voice.isSpeaking(id);
   }
 }
 function sendMyState() { // head position, which way you face, and both hands
@@ -888,8 +922,9 @@ function sendMyState() { // head position, which way you face, and both hands
 }
 function onNetEvent(ev) {
   if (ev.t === 'peer_join') { addRemote(ev); refreshInfectionLooks(); }
-  else if (ev.t === 'peer_leave') { removeRemote(ev.id); if (game) { game.ids.delete(ev.id); game.infected.delete(ev.id); hud.redraw(); } }
+  else if (ev.t === 'peer_leave') { removeRemote(ev.id); voice.drop(ev.id); if (game) { game.ids.delete(ev.id); game.infected.delete(ev.id); hud.redraw(); } }
   else if (ev.t === 'state') { const r = remotes.get(ev.id); if (r) setRemoteTarget(r, ev.s); return; }
+  else if (ev.t === 'rtc') { voice.handle(ev.from, ev.data); return; }
   else if (ev.t === 'outfit') { const r = remotes.get(ev.id); if (r) setGorillaOutfit(r.model, ev.items); return; }
   else if (ev.t === 'lobby') { if (currentRoom) { applyLobbyInfo(ev); if (ev.reset) returnToLobby(); } }
   else if (ev.t === 'start') startGame(ev);
@@ -993,6 +1028,14 @@ const hud = makePanel(0.7, 0.2, 512, (g, w, h) => {
 });
 hud.mesh.material.depthTest = false; hud.mesh.renderOrder = 999; hud.mesh.position.set(0, 0.3, -0.9); hud.mesh.visible = false;
 camera.add(hud.mesh); // stays in front of you
+let micKey = '';
+const micHud = makePanel(0.07, 0.07, 128, (g, w, h) => { // your microphone: green = talking, red = muted, gray = ready
+  g.fillStyle = 'rgba(0,0,0,0.55)'; g.beginPath(); g.arc(w / 2, h / 2, w / 2 - 2, 0, Math.PI * 2); g.fill();
+  drawMic(g, w / 2, h / 2 - 6, w * 0.5, voice.muted ? '#ff5252' : voice.transmitting ? '#44ff88' : '#9fb0b9', voice.muted);
+});
+micHud.mesh.material.depthTest = false; micHud.mesh.renderOrder = 999; micHud.mesh.position.set(0.32, -0.26, -0.9); micHud.mesh.visible = false;
+camera.add(micHud.mesh);
+const _vf = new THREE.Vector3(), _vu = new THREE.Vector3();
 
 function refreshInfectionLooks() { // infected players (and your own hands) turn red
   const me = !!game && game.infected.has(net.id);
@@ -1061,7 +1104,7 @@ function checkTags(now) {
 }
 
 // Entering VR drops your body by BODY_DROP; leaving VR restores the normal desktop height.
-renderer.xr.addEventListener('sessionstart', () => { rig.position.y = groundRigY(); vel.set(0, 0, 0); });
+renderer.xr.addEventListener('sessionstart', () => { rig.position.y = groundRigY(); vel.set(0, 0, 0); voice.unlock(); });
 renderer.xr.addEventListener('sessionend', () => { rig.position.y = world.groundY(rig.position.x, rig.position.z); });
 
 // ---------- Main loop ----------
@@ -1087,9 +1130,11 @@ renderer.setAnimationLoop((time) => {
   dustGeo.attributes.position.needsUpdate = true;
 
   if (renderer.xr.isPresenting) {
-    let anyHover = -1, anyUi = null, anyUiId = '', dotShown = false;
+    let anyHover = -1, anyUi = null, anyUiId = '', dotShown = false, pttHeld = false;
     for (const h of hands) {
       const gp = h.src?.gamepad;
+      const stick = !!gp?.buttons[3]?.pressed; if (stick && !h.stickWas) voice.toggleMute(); h.stickWas = stick; // click a thumbstick to mute or unmute
+      if (gp?.buttons[4]?.pressed) pttHeld = true;                                                                // hold A or X to talk (push-to-talk mode)
       // Thumbsticks: left = walk (optional), right = snap turn
       if (gp && gp.axes.length >= 4) {
         const ax = gp.axes[2], ay = gp.axes[3];
@@ -1123,11 +1168,12 @@ renderer.setAnimationLoop((time) => {
       }
       h.trigWas = trig;
     }
-    dot.visible = dotShown;
+    dot.visible = dotShown; voice.setPtt(pttHeld);
     setHover(anyHover); for (const p of uiPanels) p.setHover(p === anyUi ? anyUiId : '');
     locomotion(dt);
   } else {
     // desktop preview: WASD + drag to look
+    voice.setPtt(!!keys.KeyV); // computer preview: hold V to talk, press M to mute
     rig.position.y = world.groundY(rig.position.x, rig.position.z);
     rig.rotation.y = yaw; camera.rotation.x = pitch;
     headForward();
@@ -1145,6 +1191,10 @@ renderer.setAnimationLoop((time) => {
     if (exitHold > 1.2 || now >= game.endsAt) { exitHold = 0; returnToLobby(); }
   }
   if (game) { checkTags(now); const hs = Math.ceil((game.endsAt - now) / 1000); if (hs !== hudSec) { hudSec = hs; hud.redraw(); } }
+  voice.update(now);
+  if (voice.ctx) { camera.getWorldPosition(_hp); camera.getWorldQuaternion(_hq); voice.setListener(_hp, _vf.set(0, 0, -1).applyQuaternion(_hq), _vu.set(0, 1, 0).applyQuaternion(_hq)); }
+  const mk = voice.mode + voice.muted + voice.transmitting;
+  if (mk !== micKey) { micKey = mk; micHud.mesh.visible = voice.mode !== 'OFF'; micHud.redraw(); screen.redraw(); }
   updateRemotes(dt);
   updateSelfAvatar();
   shopArea.tick(dt, Date.now());
