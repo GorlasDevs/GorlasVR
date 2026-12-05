@@ -2,6 +2,9 @@
 // Gorlas lobby logic: player names, public rooms 1-9, private 4-digit rooms, map voting, the infection game, and
 // relaying player positions. It knows nothing about the network library, so it can be tested with fake sockets.
 
+const economy = require('./economy');
+const CATALOG = require('./catalog.json');
+
 const MAX_PLAYERS = 10;                       // per room
 const PUBLIC_ROOMS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const ALL_MAPS = ['Forest', 'Caves', 'Monk.co', 'Canyon', 'Beach'];
@@ -14,7 +17,7 @@ const CLAIMS_PER_HOUR = 20;                   // name attempts per IP address
 const TAG_COOLDOWN_MS = 300;                  // one tag per infected player per 0.3 s
 const TAG_MAX_DIST = 2.5;                     // meters between the tagger's hands and the target (generous for lag)
 
-// store = { nameOfToken(token), ownerOfName(name), claim(name, token) }
+// store = { nameOfToken(token), ownerOfName(name), claim(name, token), walletOf(token), saveWallet(token, wallet) }
 // options = { minPlayers, lobbyMs, gameMs, resultMs, random }
 function createLobby(store, now = () => Date.now(), options = {}) {
   const O = { minPlayers: 2, lobbyMs: 30000, fastMs: 5000, gameMs: 300000, resultMs: 6000, random: Math.random, ...options };
@@ -110,9 +113,16 @@ function createLobby(store, now = () => Date.now(), options = {}) {
     return best > TAG_MAX_DIST;
   }
 
+  // ----- Shiny Pebbles wallets (kept per player token, so they follow the player) -----
+  const walletOf = (c) => economy.normalizeWallet(store.walletOf(c.token), CATALOG);
+  function setOutfit(c, items) { // tell the room what this player is wearing
+    c.outfit = items;
+    if (c.room && rooms.has(c.room)) for (const o of rooms.get(c.room).members.values()) if (o !== c) send(o, { t: 'outfit', id: c.id, items });
+  }
+
   // ----- connections -----
   function connect(sock, ip = '') {
-    return { sock, ip, id: String(nextId++), token: null, name: null, room: null, state: null, lastState: 0, winStart: 0, winCount: 0 };
+    return { sock, ip, id: String(nextId++), token: null, name: null, outfit: [], room: null, state: null, lastState: 0, winStart: 0, winCount: 0 };
   }
 
   function leaveRoom(c) {
@@ -138,8 +148,8 @@ function createLobby(store, now = () => Date.now(), options = {}) {
     leaveRoom(c);
     let room = rooms.get(code);
     if (!room) { room = newRoom(code); rooms.set(code, room); }
-    const players = [...room.members.values()].map((o) => ({ id: o.id, name: o.name }));
-    for (const o of room.members.values()) send(o, { t: 'peer_join', id: c.id, name: c.name });
+    const players = [...room.members.values()].map((o) => ({ id: o.id, name: o.name, outfit: o.outfit }));
+    for (const o of room.members.values()) send(o, { t: 'peer_join', id: c.id, name: c.name, outfit: c.outfit });
     room.members.set(c.id, c); c.room = code;
     const extra = room.phase === 'lobby' ? { lobby: lobbyInfo(room) }
       : room.phase === 'playing' ? { game: { map: room.game.map, infected: [...room.game.infected], secs: Math.max(0, Math.ceil((room.game.endsAt - now()) / 1000)) } } : {};
@@ -172,7 +182,8 @@ function createLobby(store, now = () => Date.now(), options = {}) {
       if (old && old !== c) { send(old, { t: 'kicked' }); disconnect(old); try { old.sock.close(); } catch (e) { /* ignore */ } }
       c.token = m.token; byToken.set(m.token, c);
       c.name = store.nameOfToken(m.token) || null;
-      return send(c, { t: 'welcome', id: c.id, name: c.name });
+      const wallet = walletOf(c); c.outfit = wallet.equipped;
+      return send(c, { t: 'welcome', id: c.id, name: c.name, wallet });
     }
     if (!c.token) return fail(c, 'say hello first');
 
@@ -203,6 +214,24 @@ function createLobby(store, now = () => Date.now(), options = {}) {
         return join(c, m.code, false);
       }
       case 'leave': return leaveRoom(c);
+      case 'wallet': return send(c, { t: 'wallet', ok: true, wallet: walletOf(c) });
+      case 'claim_daily': { // 10 Shiny Pebbles, once every 24 hours
+        const w = walletOf(c), r = economy.claimDaily(w, CATALOG, t);
+        if (r.ok) store.saveWallet(c.token, w);
+        return send(c, { t: 'wallet', ...r, wallet: w });
+      }
+      case 'buy': { // the server checks the price, so the game cannot give itself free things
+        const w = walletOf(c);
+        const r = typeof m.item === 'string' ? economy.buyItem(w, CATALOG, m.item)
+          : typeof m.bundle === 'string' ? economy.buyBundle(w, CATALOG, m.bundle) : { ok: false, error: 'nothing to buy' };
+        if (r.ok) store.saveWallet(c.token, w);
+        return send(c, { t: 'wallet', ...r, wallet: w });
+      }
+      case 'equip': {
+        const w = walletOf(c), r = economy.setEquipped(w, CATALOG, m.items);
+        if (r.ok) { store.saveWallet(c.token, w); setOutfit(c, w.equipped); }
+        return send(c, { t: 'wallet', ...r, wallet: w });
+      }
       case 'vote': {
         const room = c.room && rooms.get(c.room);
         if (!room || room.phase !== 'lobby' || !Number.isInteger(m.slot) || m.slot < 0 || m.slot > 2) return;
