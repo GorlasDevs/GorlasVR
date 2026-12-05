@@ -33,7 +33,7 @@ export class Net {
       ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', token: this.token }));
       ws.onmessage = (e) => {
         let m; try { m = JSON.parse(e.data); } catch (err) { return; }
-        if (m.t === 'welcome') { clearTimeout(timer); this.ready = true; this.name = m.name; this.id = m.id; resolve(); }
+        if (m.t === 'welcome') { clearTimeout(timer); this.ready = true; this.name = m.name; this.id = m.id; this.wallet = m.wallet || null; resolve(); }
         else this._dispatch(m);
       };
       ws.onclose = () => {
@@ -59,6 +59,13 @@ export class Net {
     });
   }
   send(o) { if (this.connected) this.ws.send(JSON.stringify(o)); }
+
+  // Shiny Pebbles: claim_daily, buy, equip. The server answers with your updated wallet.
+  async walletRequest(msg) {
+    const r = await this.request(msg, 'wallet');
+    if (r.t === 'wallet') return { ok: r.ok !== false, error: r.error, wallet: r.wallet, gained: r.gained };
+    return { ok: false, error: r.error || 'the server did not answer' };
+  }
 
   async claimName(name) {
     const r = await this.request({ t: 'claim', name }, 'claimed');
