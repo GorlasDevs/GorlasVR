@@ -6,6 +6,7 @@ A VR tag game in the style of Gorilla Tag, built with WebXR and three.js. It run
 - Laboratory lobby with three stations:
   - **Computer** (left wall): screen with four buttons. COLOR changes your hand color, TURN cycles snap / smooth / off for the right stick, ACCOUNT lets you pick a name (3-12 letters/numbers) with an on-screen keyboard; it is locked after you confirm. ROOM joins a public room (1-9) or a private room with a 4-digit code
   - **Mirror** (left wall, just left of the computer): a working mirror that shows your gorilla body in the color you picked
+  - **Release info board** (back wall, left of the message of the day): shows the release date and the latest update date. Edit `info.txt` to change them
   - **Message of the Day board** (back wall): edit `motd.txt` (first line is the date, the rest is the message)
   - **Map voting** (right wall): 3 of the 5 maps (Forest, Caves, Monk.co, Canyon, Beach) are offered each round; point and pull the trigger to vote
 - Movement (Gorilla Tag style): touch the floor, walls or props with your hands and push off to move. Letting go keeps your momentum and gravity pulls you down. Right stick snap-turns; left-stick walking is on for testing (`STICK_WALK` in `main.js`). On a computer: WASD + drag to look, click to vote
@@ -36,3 +37,16 @@ The game server lives in `server/` (setup steps in `server/README.md`). After it
 
 ## Player model
 Every player is a low-poly gorilla (head with brow and muzzle, chest, short legs, long arms that stretch to your hands). Other players wear their own color with a name tag, and turn red when infected. The model code is in `main.js` under "Player model".
+
+## Shop, Shiny Pebbles, bundles, ATM and gamemodes
+The lobby's back wall now has a doorway. The layout follows the design drawing (lobby at the bottom, a corridor up to a hub, then two angled arms):
+- **Corridor:** the **ATM** is on the right wall. Check your balance, claim your daily **10 Shiny Pebbles** (once every 24 hours), and see when the next reward is ready.
+- **Hub:** the **Bundle stand** is in the middle (5 bundles, each with several cosmetics at a lower price than buying them separately). Signs point to the two arms.
+- **Left arm: the Shop.** 20 cosmetics on stands, each with its price and a BUY / EQUIP / UNEQUIP button, your Shiny Pebbles balance on the far wall, and a gorilla in the middle that wears what you have equipped.
+- **Right arm: Gamemodes.** An empty room that only says "coming soon :)".
+- Point at a button and pull the trigger (click on a computer). You cannot buy what you cannot afford. One item per slot can be worn at a time (a second hat replaces the first).
+- Your outfit shows on your gorilla in the mirror and to other players in your room.
+
+**Saving:** with the server set up, your Shiny Pebbles, cosmetics, equipped items and daily claim are saved on the server (tied to your browser's private ID, like your name). Without a server they are saved in the browser.
+
+**Changing prices or items:** edit the same thing in two places: `catalog.js` (the game) and `server/catalog.json` (the server checks every purchase). `node test.js` in the server folder checks that they match. New cosmetics also need a model in `cosmetics.js`. `economy.js` (game) is a copy of `server/economy.js`; keep them the same.
