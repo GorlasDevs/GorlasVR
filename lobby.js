@@ -214,6 +214,12 @@ function createLobby(store, now = () => Date.now(), options = {}) {
         return join(c, m.code, false);
       }
       case 'leave': return leaveRoom(c);
+      case 'rtc': { // voice chat set-up: pass an offer or answer to one other player in the same room
+        const room = c.room && rooms.get(c.room);
+        const target = room && room.members.get(String(m.to)), d = m.data;
+        if (!target || target === c || !d || (d.type !== 'offer' && d.type !== 'answer') || typeof d.sdp !== 'string' || d.sdp.length > 12000) return;
+        return send(target, { t: 'rtc', from: c.id, data: { type: d.type, sdp: d.sdp } });
+      }
       case 'wallet': return send(c, { t: 'wallet', ok: true, wallet: walletOf(c) });
       case 'claim_daily': { // 10 Shiny Pebbles, once every 24 hours
         const w = walletOf(c), r = economy.claimDaily(w, CATALOG, t);
