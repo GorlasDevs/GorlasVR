@@ -38,7 +38,7 @@ const ROOM = { w: 12, d: 12, h: 4 };
 
 // ---------- Helpers ----------
 // Players with these names get a rainbow name (name tags, the computer screen).
-const RAINBOW_NAMES = ['SILVERBERRY', 'TEST'];
+const RAINBOW_NAMES = ['SILVERBERRY', 'TEST', 'NEONVR', 'GORLASDEVS'];
 const isRainbow = (n) => RAINBOW_NAMES.includes(String(n).toUpperCase());
 const uiPanels = []; // every panel you can point at and press: { mesh, buttonAt(uv), press(id), setHover(id) }
 // Draws text centered at cx. Set the font, size and textAlign = 'center' first. Rainbow names shift color over time.
