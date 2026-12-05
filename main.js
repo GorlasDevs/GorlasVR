@@ -7,6 +7,10 @@ import { Net } from './net.js';
 import { buildForest } from './forest.js';
 import { buildCaves } from './caves.js';
 import { pushOutOfPoly } from './physics.js';
+import { CATALOG } from './catalog.js';
+import * as economy from './economy.js';
+import { getCosmetic } from './cosmetics.js';
+import { buildShopArea } from './shop.js';
 
 // =====================================================================
 // Gorlas lobby: laboratory room with computer, message of the day, map voting
@@ -35,6 +39,7 @@ const ROOM = { w: 12, d: 12, h: 4 };
 // Players with these names get a rainbow name (name tags, the computer screen).
 const RAINBOW_NAMES = ['SILVERBERRY', 'TEST'];
 const isRainbow = (n) => RAINBOW_NAMES.includes(String(n).toUpperCase());
+const uiPanels = []; // every panel you can point at and press: { mesh, buttonAt(uv), press(id), setHover(id) }
 // Draws text centered at cx. Set the font, size and textAlign = 'center' first. Rainbow names shift color over time.
 function fillName(g, text, cx, y) {
   if (!isRainbow(text)) { g.fillText(text, cx, y); return; }
@@ -110,7 +115,15 @@ const wallTex = canvasTexture(1536, 512, (g, w, h) => {
   g.fillStyle = '#1b2228'; g.fillRect(0, h - 28, w, 2);
 });
 const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.8 });
-box(ROOM.w, ROOM.h, 0.2, wallMat, 0, ROOM.h / 2, -ROOM.d / 2);
+// back wall with a doorway (3.5 wide, 3 tall) leading to the corridor, hub and shop area
+function wallPiece(x0, x1, y0, y1) {
+  const geo = new THREE.BoxGeometry(x1 - x0, y1 - y0, 0.2), uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (x0 + 6) / 12 + uv.getX(i) * (x1 - x0) / 12, y0 / 4 + uv.getY(i) * (y1 - y0) / 4);
+  const m = new THREE.Mesh(geo, wallMat); m.position.set((x0 + x1) / 2, (y0 + y1) / 2, -ROOM.d / 2); scene.add(m);
+}
+wallPiece(-6, -1.75, 0, 4); wallPiece(1.75, 6, 0, 4); wallPiece(-1.75, 1.75, 3, 4);
+const doorTrim = new THREE.MeshBasicMaterial({ color: 0x44ffaa });
+box(0.08, 3, 0.26, doorTrim, -1.79, 1.5, -5.87); box(0.08, 3, 0.26, doorTrim, 1.79, 1.5, -5.87); box(3.66, 0.08, 0.26, doorTrim, 0, 3.04, -5.87);
 box(ROOM.w, ROOM.h, 0.2, wallMat, 0, ROOM.h / 2, ROOM.d / 2).rotation.y = Math.PI;
 const wl = box(ROOM.d, ROOM.h, 0.2, wallMat, -ROOM.w / 2, ROOM.h / 2, 0); wl.rotation.y = Math.PI / 2;
 const wr = box(ROOM.d, ROOM.h, 0.2, wallMat, ROOM.w / 2, ROOM.h / 2, 0); wr.rotation.y = -Math.PI / 2;
@@ -354,6 +367,7 @@ function computerButtonAt(uv) {
   return b ? b.id : '';
 }
 function setCompHover(id) { if (id !== compHover) { compHover = id; screen.redraw(); } }
+uiPanels.push({ mesh: screen.mesh, buttonAt: computerButtonAt, press: pressComputer, setHover: setCompHover });
 
 // Runs one server request at a time; the screen shows the result when it finishes.
 function runBusy(fn) {
@@ -392,7 +406,7 @@ function pressComputer(id) {
   else if (id === 'pjoin') { if (privDraft.length === 4) runBusy(() => joinFlow(() => net.joinPrivate(privDraft))); else compMsg = 'type 4 digits'; }
   else if (id === 'leave') { net.leave(); leaveRoomLocal(''); }
   else if (id === 'back') compPage = compPage === 'private' ? 'room' : 'menu';
-  else if (id === 'color') { colorIdx = (colorIdx + 1) % HAND_COLORS.length; for (const h of hands) h.baseColor = HAND_COLORS[colorIdx][1]; }
+  else if (id === 'color') { colorIdx = (colorIdx + 1) % HAND_COLORS.length; for (const h of hands) h.baseColor = HAND_COLORS[colorIdx][1]; shopArea.refresh(); }
   else if (id === 'turn') turnIdx = (turnIdx + 1) % TURN_MODES.length;
   compHover = ''; screen.redraw();
 }
@@ -423,8 +437,8 @@ const motd = makePanel(3.2, 1.8, 1024, (g, w, h) => {
   wrapText(g, motdText, 70, 215, w - 140, 62);
   if (motdDate) { g.fillStyle = '#a5946a'; g.font = '30px sans-serif'; g.textAlign = 'right'; g.fillText(motdDate, w - 50, h - 30); }
 });
-motd.mesh.position.set(0, 2.05, -ROOM.d / 2 + 0.16); scene.add(motd.mesh);
-box(3.4, 2.0, 0.05, std(0x5d4037), 0, 2.05, -ROOM.d / 2 + 0.09);
+motd.mesh.position.set(3.9, 2.05, -ROOM.d / 2 + 0.16); scene.add(motd.mesh);
+box(3.4, 2.0, 0.05, std(0x5d4037), 3.9, 2.05, -ROOM.d / 2 + 0.09);
 // Edit motd.txt in the repo to change this without touching the code.
 // First line = date/label, the rest = the message.
 fetch('./motd.txt?v=' + Date.now()).then((r) => (r.ok ? r.text() : Promise.reject()))
@@ -590,13 +604,33 @@ addCollider(2.45, 0, -5.85, 5.15, 0.96, -4.95);     // right bench
 addCollider(-5.78, 0, -1.0, -4.92, 0.84, 1.0);      // computer desk
 addCollider(-5.75, 0, -4.35, -4.25, 2.8, -2.85);    // tank A
 addCollider(4.25, 0, -4.35, 5.75, 2.8, -2.85);      // tank B
-const WALL = ROOM.w / 2 - 0.1;                       // inside face of the walls
-// A world says where the floor is, what is solid, and where the water is. The Forest (forest.js) has the same shape.
-const lobbyWorld = { name: 'Lobby', bounds: { minX: -WALL, maxX: WALL, minZ: -WALL, maxZ: WALL, ceiling: ROOM.h }, groundY: () => 0, colliders: COLLIDERS, revolved: [], water: null, fog: null, sky: 0x0a0e13 };
+// The lobby's walls are solid boxes (thick, so fast hands cannot slip through). The back wall has a doorway.
+const DOOR_W = 3.5;
+addCollider(-6.6, 0, -6.6, -5.9, ROOM.h, 6.6);                 // left wall
+addCollider(5.9, 0, -6.6, 6.6, ROOM.h, 6.6);                   // right wall
+addCollider(-6.6, 0, 5.9, 6.6, ROOM.h, 6.6);                   // front wall
+addCollider(-6.6, 0, -6.6, -DOOR_W / 2, ROOM.h, -5.9);         // back wall, left of the doorway
+addCollider(DOOR_W / 2, 0, -6.6, 6.6, ROOM.h, -5.9);           // back wall, right of the doorway
+addCollider(-DOOR_W / 2, 3, -6.6, DOOR_W / 2, ROOM.h, -5.9);   // above the doorway
+// A world says where the floor is, what is solid, and where the water is. The maps (forest.js, caves.js) have the same shape.
+// obbs are boxes that can be turned (the shop wings); shop.js fills them in.
+const lobbyWorld = { name: 'Lobby', bounds: { minX: -80, maxX: 80, minZ: -80, maxZ: 80, ceiling: ROOM.h }, groundY: () => 0, colliders: COLLIDERS, obbs: [], revolved: [], water: null, fog: null, sky: 0x0a0e13 };
 let world = lobbyWorld;
 const groundRigY = () => world.groundY(rig.position.x, rig.position.z) - BODY_DROP; // where your body rests
 
-const _cp = new THREE.Vector3(), _cr = {};
+const _cp = new THREE.Vector3(), _cr = {}, _lc = new THREE.Vector3(), _bp = new THREE.Vector3();
+// Pushes a sphere (center cx,cy,cz) out of one box, adding the push to `out`. Returns true if they touched.
+function pushOutOfBox(b, cx, cy, cz, r, out) {
+  _lc.set(cx, cy, cz); b.clampPoint(_lc, _cp);
+  const dx = cx - _cp.x, dy = cy - _cp.y, dz = cz - _cp.z, d2 = dx * dx + dy * dy + dz * dz;
+  if (d2 >= r * r) return false;
+  if (d2 > 1e-8) { const d = Math.sqrt(d2), k = (r - d) / d; out.x += dx * k; out.y += dy * k; out.z += dz * k; }
+  else { // sphere center is inside the box: leave through the nearest face
+    const f = [[cx - b.min.x, -1, 0, 0], [b.max.x - cx, 1, 0, 0], [cy - b.min.y, 0, -1, 0], [b.max.y - cy, 0, 1, 0], [cz - b.min.z, 0, 0, -1], [b.max.z - cz, 0, 0, 1]].sort((p, q) => p[0] - q[0])[0];
+    out.x += f[1] * (f[0] + r); out.y += f[2] * (f[0] + r); out.z += f[3] * (f[0] + r);
+  }
+  return true;
+}
 // Tests a sphere against the floor, walls and props. If it overlaps, `out` becomes the push that moves it clear; returns true.
 function collide(c, r, out) {
   out.set(0, 0, 0); let hit = false;
@@ -604,15 +638,11 @@ function collide(c, r, out) {
   if (c.y < gy + r) { out.y += gy + r - c.y; hit = true; } else if (c.y > B.ceiling - r) { out.y += B.ceiling - r - c.y; hit = true; }
   if (c.x < B.minX + r) { out.x += B.minX + r - c.x; hit = true; } else if (c.x > B.maxX - r) { out.x += B.maxX - r - c.x; hit = true; }
   if (c.z < B.minZ + r) { out.z += B.minZ + r - c.z; hit = true; } else if (c.z > B.maxZ - r) { out.z += B.maxZ - r - c.z; hit = true; }
-  for (const b of world.colliders) {
-    b.clampPoint(c, _cp);
-    const dx = c.x - _cp.x, dy = c.y - _cp.y, dz = c.z - _cp.z, d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 >= r * r) continue;
-    hit = true;
-    if (d2 > 1e-8) { const d = Math.sqrt(d2), k = (r - d) / d; out.x += dx * k; out.y += dy * k; out.z += dz * k; }
-    else { // sphere center is inside the box: leave through the nearest face
-      const f = [[c.x - b.min.x, -1, 0, 0], [b.max.x - c.x, 1, 0, 0], [c.y - b.min.y, 0, -1, 0], [b.max.y - c.y, 0, 1, 0], [c.z - b.min.z, 0, 0, -1], [b.max.z - c.z, 0, 0, 1]].sort((p, q) => p[0] - q[0])[0];
-      out.x += f[1] * (f[0] + r); out.y += f[2] * (f[0] + r); out.z += f[3] * (f[0] + r);
+  for (const b of world.colliders) if (pushOutOfBox(b, c.x, c.y, c.z, r, out)) hit = true;
+  for (const o of world.obbs || []) { // turned boxes: move the sphere into the box's own space, test, and turn the push back
+    const dx = c.x - o.x, dz = c.z - o.z; _bp.set(0, 0, 0);
+    if (pushOutOfBox(o.box, dx * o.cos - dz * o.sin, c.y, dx * o.sin + dz * o.cos, r, _bp)) {
+      out.x += _bp.x * o.cos + _bp.z * o.sin; out.z += -_bp.x * o.sin + _bp.z * o.cos; out.y += _bp.y; hit = true;
     }
   }
   for (const rc of world.revolved) { // trunks and cones: shapes spun around an upright center line
@@ -719,9 +749,12 @@ renderer.domElement.addEventListener('click', (e) => {
   if (renderer.xr.isPresenting) return;
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const vHit = ray.intersectObjects(voteButtons)[0], sHit = ray.intersectObject(screen.mesh)[0];
-  if (sHit && (!vHit || sHit.distance < vHit.distance)) { const id = computerButtonAt(sHit.uv); if (id) pressComputer(id); }
-  else if (vHit) castVote(vHit.object.userData.slot);
+  ray.far = 8; // you can only press things that are close
+  const vHit = ray.intersectObjects(voteButtons)[0], uHit = ray.intersectObjects(uiMeshes)[0];
+  if (uHit && (!vHit || uHit.distance < vHit.distance)) {
+    const p = uiPanels.find((q) => q.mesh === uHit.object), id = p ? p.buttonAt(uHit.uv) : '';
+    if (id) p.press(id);
+  } else if (vHit) castVote(vHit.object.userData.slot);
 });
 
 // ---------- Player model: a low-poly gorilla ----------
@@ -760,9 +793,21 @@ function createGorilla(color) {
     fist.scale.setScalar(0.085); shoulder.scale.setScalar(0.105);
     all.add(arm, fist, shoulder); arms.push(arm); fists.push(fist); shoulders.push(shoulder);
   }
-  const g = { all, root, head, fur, chest, arms, fists, shoulders };
+  const g = { all, root, head, fur, chest, arms, fists, shoulders, cosmetics: [], layer: null };
   setGorillaColor(g, color);
   return g;
+}
+// Puts the cosmetics in `ids` (shop item ids) on a gorilla, replacing whatever it wore before.
+function setGorillaOutfit(g, ids) {
+  for (const m of g.cosmetics) if (m.parent) m.parent.remove(m);
+  g.cosmetics = [];
+  for (const id of ids || []) {
+    const c = getCosmetic(id); if (!c) continue;
+    const mesh = new THREE.Mesh(c.geometry, c.material);
+    (c.attach === 'body' ? g.root : g.head).add(mesh);
+    if (g.layer != null) mesh.layers.set(g.layer);
+    g.cosmetics.push(mesh);
+  }
 }
 const _gr = new THREE.Vector3(), _gs = new THREE.Vector3(), _gd = new THREE.Vector3();
 // Puts the gorilla's head at `head`, turns it to face `yaw`, and stretches its arms out to the two hand positions.
@@ -801,6 +846,7 @@ function addRemote(p) {
   if (remotes.has(p.id)) return;
   const base = new THREE.Color().setHSL((parseInt(p.id, 10) * 0.137) % 1, 0.6, 0.45);
   const model = createGorilla(base);
+  setGorillaOutfit(model, p.outfit);
   const tag = makeTag(p.name); tag.position.set(0, 0.45, 0); model.root.add(tag);
   model.all.visible = false; scene.add(model.all); // hidden until their first position arrives
   // head/hl/hr only hold their smoothed positions; the gorilla is drawn from them each frame
@@ -844,6 +890,7 @@ function onNetEvent(ev) {
   if (ev.t === 'peer_join') { addRemote(ev); refreshInfectionLooks(); }
   else if (ev.t === 'peer_leave') { removeRemote(ev.id); if (game) { game.ids.delete(ev.id); game.infected.delete(ev.id); hud.redraw(); } }
   else if (ev.t === 'state') { const r = remotes.get(ev.id); if (r) setRemoteTarget(r, ev.s); return; }
+  else if (ev.t === 'outfit') { const r = remotes.get(ev.id); if (r) setGorillaOutfit(r.model, ev.items); return; }
   else if (ev.t === 'lobby') { if (currentRoom) { applyLobbyInfo(ev); if (ev.reset) returnToLobby(); } }
   else if (ev.t === 'start') startGame(ev);
   else if (ev.t === 'infected') markInfected(ev);
@@ -855,6 +902,7 @@ function onNetEvent(ev) {
 (async function initOnline() {
   if (!net.configured) return;
   try { await net.connect(); } catch (e) { return; }
+  if (net.wallet) setWallet(net.wallet);
   if (net.name) { if (playerName !== net.name) saveName(net.name); }
   else if (playerName) { const r = await net.claimName(playerName); if (!r.ok) { saveName(null); compMsg = 'your saved name was taken, pick another'; } }
   screen.redraw();
@@ -862,6 +910,7 @@ function onNetEvent(ev) {
 
 // ---------- Your own body, visible only in the mirror ----------
 const selfModel = createGorilla(new THREE.Color(0x3a2d24));
+selfModel.layer = 3; // cosmetics you put on also go on layer 3
 selfModel.all.traverse((o) => o.layers.set(3)); // layer 3 is only drawn by the mirror's camera, never by your own eyes
 scene.add(selfModel.all);
 const _ha = new THREE.Vector3(), _hb = new THREE.Vector3(), _selfColor = new THREE.Color();
@@ -877,6 +926,46 @@ function updateSelfAvatar() {
   });
   updateGorilla(selfModel, _hp, _he.y, _he.x, _he.z, _ha, _hb);
 }
+
+// ---------- Shiny Pebbles wallet, and the shop area ----------
+// With a server, your Shiny Pebbles, cosmetics and daily claim are kept on the server (so they cannot be edited and they follow you).
+// Without one, they are kept in this browser.
+const WALLET_KEY = 'gorlas.wallet';
+let wallet = economy.emptyWallet();
+if (!net.configured) { try { wallet = economy.normalizeWallet(JSON.parse(localStorage.getItem(WALLET_KEY)), CATALOG); } catch (e) { /* first visit */ } }
+const getWallet = () => wallet;
+function setWallet(w) {
+  wallet = economy.normalizeWallet(w, CATALOG);
+  if (!net.configured) { try { localStorage.setItem(WALLET_KEY, JSON.stringify(wallet)); } catch (e) { /* storage blocked */ } }
+  setGorillaOutfit(selfModel, wallet.equipped); // your mirror image wears what you equipped
+  shopArea.refresh();
+}
+// Does one wallet action (claim, buy, equip). Online it asks the server; offline it uses the same rules locally.
+async function walletAction(msg, local) {
+  if (net.configured) {
+    try { await net.connect(); } catch (e) { return { ok: false, error: 'cannot reach the server' }; }
+    const r = await net.walletRequest(msg);
+    if (r.wallet) setWallet(r.wallet);
+    return r;
+  }
+  const w = economy.normalizeWallet(wallet, CATALOG), r = local(w);
+  if (r.ok) setWallet(w);
+  return r;
+}
+const shopActions = {
+  claimDaily: () => walletAction({ t: 'claim_daily' }, (w) => economy.claimDaily(w, CATALOG, Date.now())),
+  buyItem: (id) => walletAction({ t: 'buy', item: id }, (w) => economy.buyItem(w, CATALOG, id)),
+  buyBundle: (id) => walletAction({ t: 'buy', bundle: id }, (w) => economy.buyBundle(w, CATALOG, id)),
+  toggleEquip: (id) => { const items = economy.toggledEquipped(wallet, CATALOG, id); return walletAction({ t: 'equip', items }, (w) => economy.setEquipped(w, CATALOG, items)); },
+};
+const _skinColor = new THREE.Color();
+const shopArea = buildShopArea({
+  scene, std, makePanel, uiPanels, wallMat, CATALOG, economy, getWallet, actions: shopActions, getCosmetic,
+  createGorilla, updateGorilla, setGorillaOutfit, setGorillaColor, getSkinColor: () => _skinColor.setHex(hands[0].baseColor),
+});
+lobbyWorld.obbs = shopArea.colliders;                  // the shop's walls and stands are solid
+const uiMeshes = uiPanels.map((p) => p.mesh);          // everything the laser can press
+setWallet(wallet);
 
 // ---------- The infection game ----------
 // The server runs the game: it picks who is infected, checks tags, and ends it when everyone is infected or after 5 minutes.
@@ -998,7 +1087,7 @@ renderer.setAnimationLoop((time) => {
   dustGeo.attributes.position.needsUpdate = true;
 
   if (renderer.xr.isPresenting) {
-    let anyHover = -1, anyScreen = '', dotShown = false;
+    let anyHover = -1, anyUi = null, anyUiId = '', dotShown = false;
     for (const h of hands) {
       const gp = h.src?.gamepad;
       // Thumbsticks: left = walk (optional), right = snap turn
@@ -1019,22 +1108,23 @@ renderer.setAnimationLoop((time) => {
       // Laser + trigger voting
       h.ctrl.getWorldPosition(_pos); h.ctrl.getWorldQuaternion(_q);
       _dir.set(0, 0, -1).applyQuaternion(_q); ray.set(_pos, _dir);
-      const vHit = ray.intersectObjects(voteButtons)[0], sHit = ray.intersectObject(screen.mesh)[0];
-      const useScreen = !!sHit && (!vHit || sHit.distance < vHit.distance);
-      const hit = useScreen ? sHit : vHit;
+      ray.far = 8; // you can only press things that are close
+      const vHit = ray.intersectObjects(voteButtons)[0], uHit = ray.intersectObjects(uiMeshes)[0];
+      const useUi = !!uHit && (!vHit || uHit.distance < vHit.distance);
+      const hit = useUi ? uHit : vHit;
       h.laser.scale.z = hit ? hit.distance : 1.5;
       if (hit) { dotShown = true; dot.position.copy(hit.point); }
-      const screenId = useScreen ? computerButtonAt(sHit.uv) : '';
-      if (screenId) anyScreen = screenId; else if (!useScreen && vHit) anyHover = vHit.object.userData.slot;
+      const uiPanel = useUi ? uiPanels.find((p) => p.mesh === uHit.object) : null, uiId = uiPanel ? uiPanel.buttonAt(uHit.uv) : '';
+      if (uiId) { anyUi = uiPanel; anyUiId = uiId; } else if (!useUi && vHit) anyHover = vHit.object.userData.slot;
       const trig = !!gp?.buttons[0]?.pressed;
       if (trig && !h.trigWas) {
-        if (screenId) { pressComputer(screenId); pulse(h); }
-        else if (!useScreen && vHit && castVote(vHit.object.userData.slot)) pulse(h);
+        if (uiId) { uiPanel.press(uiId); pulse(h); }
+        else if (!useUi && vHit && castVote(vHit.object.userData.slot)) pulse(h);
       }
       h.trigWas = trig;
     }
     dot.visible = dotShown;
-    setHover(anyHover); setCompHover(anyScreen);
+    setHover(anyHover); for (const p of uiPanels) p.setHover(p === anyUi ? anyUiId : '');
     locomotion(dt);
   } else {
     // desktop preview: WASD + drag to look
@@ -1045,7 +1135,10 @@ renderer.setAnimationLoop((time) => {
     const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
     rig.position.addScaledVector(_fwd, f * 2.5 * dt).addScaledVector(_right, s * 2.5 * dt);
   }
-  if (!renderer.xr.isPresenting) { const B = world.bounds; rig.position.x = THREE.MathUtils.clamp(rig.position.x, B.minX + 0.4, B.maxX - 0.4); rig.position.z = THREE.MathUtils.clamp(rig.position.z, B.minZ + 0.4, B.maxZ - 0.4); }
+  if (!renderer.xr.isPresenting) { // computer preview: a body-sized sphere keeps you out of walls and props
+    _hw.set(rig.position.x, rig.position.y + 1.0, rig.position.z);
+    for (let i = 0; i < 2; i++) if (collide(_hw, 0.35, _push)) { rig.position.x += _push.x; rig.position.z += _push.z; _hw.x += _push.x; _hw.z += _push.z; }
+  }
   if (game && game.local) {
     const both = renderer.xr.isPresenting ? hands.every((h) => h.src?.gamepad?.buttons[1]?.pressed) : !!keys.Escape;
     exitHold = both ? exitHold + dt : 0;
@@ -1054,6 +1147,7 @@ renderer.setAnimationLoop((time) => {
   if (game) { checkTags(now); const hs = Math.ceil((game.endsAt - now) / 1000); if (hs !== hudSec) { hudSec = hs; hud.redraw(); } }
   updateRemotes(dt);
   updateSelfAvatar();
+  shopArea.tick(dt, Date.now());
   if (currentRoom && now - lastSend > 66) { lastSend = now; sendMyState(); }
   renderer.render(scene, camera);
 });
