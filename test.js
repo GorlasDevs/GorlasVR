@@ -5,7 +5,9 @@ const { createLobby, MAX_PLAYERS } = require('./lobby');
 
 function memStore() {
   const names = {}, tokens = {};
-  return { nameOfToken: (t) => tokens[t] || null, ownerOfName: (n) => names[n] || null, claim(n, t) { names[n] = t; tokens[t] = n; } };
+  const wallets = {};
+  return { nameOfToken: (t) => tokens[t] || null, ownerOfName: (n) => names[n] || null, claim(n, t) { names[n] = t; tokens[t] = n; },
+    walletOf: (t) => wallets[t] || null, saveWallet(t, w) { wallets[t] = JSON.parse(JSON.stringify(w)); } };
 }
 let clock = 1000;
 const lobby = createLobby(memStore(), () => clock);
@@ -189,5 +191,89 @@ lobby.disconnect(c3.c);
   assert.strictEqual(x.last('lobby').secs, 5, 'both agree, so it starts in 5 seconds');
   y.say({ t: 'vote', slot: 1 });
   assert.ok(x.last('lobby').secs >= 29, 'a vote change that loses the majority goes back to the normal countdown');
+}
+
+// ----- Shiny Pebbles, the shop, bundles, and what players wear -----
+{
+  const fs = require('fs'), path = require('path');
+  const CAT = require('./catalog.json'), eco = require('./economy');
+  assert.strictEqual(CAT.items.length, 20, 'twenty cosmetics');
+  assert.ok(CAT.bundles.length >= 1 && CAT.bundles.every((b) => b.items.length > 1 && b.price < b.items.reduce((s, id) => s + eco.itemOf(CAT, id).price, 0)), 'bundles hold several items and cost less than buying separately');
+  // the game's copies of these files must match the server's
+  const clientCat = path.join(__dirname, '..', 'catalog.js'), clientEco = path.join(__dirname, '..', 'economy.js');
+  if (fs.existsSync(clientCat)) {
+    const parsed = JSON.parse(fs.readFileSync(clientCat, 'utf8').replace(/^[\s\S]*?export const CATALOG = /, '').replace(/;\s*$/, ''));
+    assert.deepStrictEqual(parsed, CAT, 'catalog.js (game) must match server/catalog.json');
+    const gen = fs.readFileSync(path.join(__dirname, 'economy.js'), 'utf8').replace("'use strict';\n", '').replace(/module\.exports = \{([^}]*)\};/, 'export {$1};');
+    const strip = (x) => x.split('\n').filter((l) => !l.startsWith('//')).join('\n');
+    assert.strictEqual(strip(fs.readFileSync(clientEco, 'utf8')), strip(gen), 'economy.js (game) must match server/economy.js');
+  }
+
+  // daily reward: 10 Shiny Pebbles, once per 24 hours
+  const w = eco.emptyWallet(), T0 = 1700000000000;
+  assert.strictEqual(eco.claimDaily(w, CAT, T0).gained, 10);
+  assert.strictEqual(eco.claimDaily(w, CAT, T0 + 3600e3).error, 'not ready');
+  assert.strictEqual(eco.nextClaimAt(w, CAT), T0 + 24 * 3600e3);
+  assert.ok(eco.claimDaily(w, CAT, T0 + 24 * 3600e3).ok && w.pebbles === 20);
+
+  // buying subtracts the right amount and cannot overspend
+  assert.strictEqual(eco.buyItem(w, CAT, 'crown').error, 'not enough Shiny Pebbles');
+  assert.strictEqual(w.pebbles, 20, 'a failed purchase costs nothing');
+  assert.ok(eco.buyItem(w, CAT, 'party_hat').ok && w.pebbles === 10);
+  assert.strictEqual(eco.buyItem(w, CAT, 'party_hat').error, 'already owned');
+  assert.strictEqual(eco.buyItem(w, CAT, 'nope').error, 'unknown item');
+  assert.ok(eco.buyItem(w, CAT, 'beanie').ok && w.pebbles === 0);
+
+  // equipping: only owned items, one per slot
+  assert.ok(eco.setEquipped(w, CAT, ['party_hat']).ok);
+  assert.strictEqual(eco.setEquipped(w, CAT, ['crown']).error, 'you do not own that');
+  assert.deepStrictEqual(eco.toggledEquipped(w, CAT, 'beanie'), ['party_hat', 'beanie']);
+  eco.setEquipped(w, CAT, eco.toggledEquipped(w, CAT, 'beanie'));
+  assert.deepStrictEqual(w.equipped, ['beanie'], 'a second hat replaces the first');
+  assert.deepStrictEqual(eco.toggledEquipped(w, CAT, 'beanie'), [], 'toggling a worn item takes it off');
+
+  // bundles
+  const rich = eco.emptyWallet(); rich.pebbles = 100;
+  const starter = CAT.bundles.find((b) => b.id === 'starter');
+  assert.ok(eco.buyBundle(rich, CAT, 'starter').ok && rich.pebbles === 100 - starter.price && starter.items.every((i) => rich.owned.includes(i)));
+  assert.strictEqual(eco.buyBundle(rich, CAT, 'starter').error, 'you own all of it');
+  assert.strictEqual(eco.buyBundle(rich, CAT, 'royal').error, 'not enough Shiny Pebbles');
+
+  // through the lobby: wallets follow the player's token, and the server decides prices
+  clock += 1000;
+  const shopper = player(T(1200), '6.6.6.1');
+  assert.strictEqual(shopper.last('welcome').wallet.pebbles, 0);
+  shopper.say({ t: 'claim_daily' });
+  assert.strictEqual(shopper.last('wallet').wallet.pebbles, 10);
+  shopper.say({ t: 'claim_daily' });
+  assert.strictEqual(shopper.last('wallet').error, 'not ready');
+  assert.strictEqual(shopper.last('wallet').wallet.pebbles, 10, 'a second claim gives nothing');
+  shopper.say({ t: 'buy', item: 'crown' });
+  assert.strictEqual(shopper.last('wallet').error, 'not enough Shiny Pebbles');
+  shopper.say({ t: 'buy', item: 'beanie' });
+  assert.strictEqual(shopper.last('wallet').wallet.pebbles, 0);
+  shopper.say({ t: 'buy', item: 'party_hat' });
+  assert.strictEqual(shopper.last('wallet').error, 'not enough Shiny Pebbles');
+  shopper.say({ t: 'equip', items: ['crown'] });
+  assert.strictEqual(shopper.last('wallet').error, 'you do not own that');
+
+  // others in the room see what you wear, including people who join later
+  shopper.say({ t: 'claim', name: 'SHOPPER' }); shopper.say({ t: 'private', code: '8123' });
+  const watcher = player(T(1201), '6.6.6.2'); watcher.say({ t: 'claim', name: 'WATCHER' }); watcher.say({ t: 'private', code: '8123' });
+  shopper.say({ t: 'equip', items: ['beanie'] });
+  assert.deepStrictEqual(watcher.last('outfit'), { t: 'outfit', id: shopper.c.id, items: ['beanie'] });
+  const latecomer = player(T(1202), '6.6.6.3'); latecomer.say({ t: 'claim', name: 'LATECOMER' }); latecomer.say({ t: 'private', code: '8123' });
+  assert.deepStrictEqual(latecomer.last('joined').players.find((p) => p.name === 'SHOPPER').outfit, ['beanie']);
+
+  // leaving and coming back (same token) keeps everything
+  shopper.say({ t: 'leave' });
+  const back = player(T(1200), '6.6.6.1');
+  const kept = back.last('welcome').wallet;
+  assert.deepStrictEqual([kept.pebbles, kept.owned, kept.equipped], [0, ['beanie'], ['beanie']]);
+  back.say({ t: 'claim_daily' });
+  assert.strictEqual(back.last('wallet').error, 'not ready', 'reconnecting does not reset the daily timer');
+  clock += 25 * 3600e3;
+  back.say({ t: 'claim_daily' });
+  assert.strictEqual(back.last('wallet').wallet.pebbles, 10, 'a day later the next reward can be claimed');
 }
 console.log('all tests passed', lobby.stats());
