@@ -10,7 +10,7 @@
 </style>
 <script>
   // Show any startup error on screen so a black page is never a mystery.
-  var FILES = ['main.js', 'net.js', 'config.js', 'physics.js', 'forest.js', 'caves.js', 'shop.js', 'cosmetics.js', 'economy.js', 'catalog.js'];
+  var FILES = ['main.js', 'net.js', 'config.js', 'physics.js', 'forest.js', 'caves.js', 'shop.js', 'cosmetics.js', 'economy.js', 'catalog.js', 'voice.js'];
   var CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
   function showErr(m) { var i = document.getElementById('info'); if (i) i.innerHTML = '<b style="color:#ff8080">' + m + '</b>'; }
   function diagnose() { // a script failed to load: find out which file is missing
@@ -38,6 +38,7 @@
 </script>
 </head>
 <body>
+<button id="micbtn" style="position:fixed;top:10px;right:10px;z-index:6;padding:8px 12px;border-radius:8px;border:1px solid #44ffaa;background:#10202a;color:#9fe8c0;font-size:13px;cursor:pointer">Microphone</button>
 <div id="info">Quest: Enter VR. Push off the floor and walls with your hands to move. Right stick turns, trigger votes.<br>Computer preview: WASD to move, drag to look, click a map to vote.</div>
 <script type="module" src="./main.js"></script>
 </body>
