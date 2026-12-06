@@ -293,4 +293,18 @@ lobby.disconnect(c3.c);
   b1.say({ t: 'rtc', to: '99999', data: offer });
   assert.strictEqual(a1.inbox.filter((m) => m.t === 'rtc').length, 1, 'oversized, malformed or misaddressed messages are dropped');
 }
+
+// ----- color codes are shared with the room -----
+{
+  clock += 1000;
+  const p1 = player(T(1400), '3.3.3.1'), p2 = player(T(1401), '3.3.3.2');
+  p1.say({ t: 'claim', name: 'COLORA' }); p2.say({ t: 'claim', name: 'COLORB' });
+  p1.say({ t: 'private', code: '5001' }); p2.say({ t: 'private', code: '5001' });
+  p1.say({ t: 'color', hex: '#1e88e5' });
+  assert.deepStrictEqual(p2.last('color'), { t: 'color', id: p1.c.id, hex: '#1E88E5' });
+  p1.say({ t: 'color', hex: 'red' }); p1.say({ t: 'color', hex: '#12345' });
+  assert.strictEqual(p2.inbox.filter((m) => m.t === 'color').length, 1, 'bad color codes are ignored');
+  const p3 = player(T(1402), '3.3.3.3'); p3.say({ t: 'claim', name: 'COLORC' }); p3.say({ t: 'private', code: '5001' });
+  assert.strictEqual(p3.last('joined').players.find((p) => p.name === 'COLORA').color, '#1E88E5', 'people who join later see it too');
+}
 console.log('all tests passed', lobby.stats());
