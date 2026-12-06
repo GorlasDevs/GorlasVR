@@ -117,6 +117,7 @@ export function buildForest(ox = 0, oz = 0) {
     colliders, revolved,
     water: { contains: (x, y, z) => y < POND.surface && (x - ox - POND.x) ** 2 + (z - oz - POND.z) ** 2 < (POND.R * 0.975) ** 2 },
     fog: { color: 0xb7d3e6, near: 25, far: 85 }, sky: 0x9ec9ea,
+    sounds: { ground: 'grass', wall: 'stone', box: 'stone' }, // trees make no step sound
   };
   return { name: 'Forest', group, world, spawns, center: { x: ox, z: oz } };
 }
