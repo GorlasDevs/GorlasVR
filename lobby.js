@@ -122,7 +122,7 @@ function createLobby(store, now = () => Date.now(), options = {}) {
 
   // ----- connections -----
   function connect(sock, ip = '') {
-    return { sock, ip, id: String(nextId++), token: null, name: null, outfit: [], room: null, state: null, lastState: 0, winStart: 0, winCount: 0 };
+    return { sock, ip, id: String(nextId++), token: null, name: null, outfit: [], color: null, room: null, state: null, lastState: 0, winStart: 0, winCount: 0 };
   }
 
   function leaveRoom(c) {
@@ -148,8 +148,8 @@ function createLobby(store, now = () => Date.now(), options = {}) {
     leaveRoom(c);
     let room = rooms.get(code);
     if (!room) { room = newRoom(code); rooms.set(code, room); }
-    const players = [...room.members.values()].map((o) => ({ id: o.id, name: o.name, outfit: o.outfit }));
-    for (const o of room.members.values()) send(o, { t: 'peer_join', id: c.id, name: c.name, outfit: c.outfit });
+    const players = [...room.members.values()].map((o) => ({ id: o.id, name: o.name, outfit: o.outfit, color: o.color }));
+    for (const o of room.members.values()) send(o, { t: 'peer_join', id: c.id, name: c.name, outfit: c.outfit, color: c.color });
     room.members.set(c.id, c); c.room = code;
     const extra = room.phase === 'lobby' ? { lobby: lobbyInfo(room) }
       : room.phase === 'playing' ? { game: { map: room.game.map, infected: [...room.game.infected], secs: Math.max(0, Math.ceil((room.game.endsAt - now()) / 1000)) } } : {};
@@ -219,6 +219,12 @@ function createLobby(store, now = () => Date.now(), options = {}) {
         const target = room && room.members.get(String(m.to)), d = m.data;
         if (!target || target === c || !d || (d.type !== 'offer' && d.type !== 'answer') || typeof d.sdp !== 'string' || d.sdp.length > 12000) return;
         return send(target, { t: 'rtc', from: c.id, data: { type: d.type, sdp: d.sdp } });
+      }
+      case 'color': { // the color code a player picked, shown to everyone in the room
+        if (typeof m.hex !== 'string' || !/^#[0-9A-Fa-f]{6}$/.test(m.hex)) return;
+        c.color = m.hex.toUpperCase();
+        if (c.room && rooms.has(c.room)) for (const o of rooms.get(c.room).members.values()) if (o !== c) send(o, { t: 'color', id: c.id, hex: c.color });
+        return;
       }
       case 'wallet': return send(c, { t: 'wallet', ok: true, wallet: walletOf(c) });
       case 'claim_daily': { // 10 Shiny Pebbles, once every 24 hours
