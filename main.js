@@ -6,6 +6,7 @@ import { SERVER_URL } from './config.js';
 import { Net } from './net.js';
 import { Voice } from './voice.js';
 import { Sound } from './sound.js';
+import { startPortrait } from './loading.js';
 import { buildForest } from './forest.js';
 import { buildCaves } from './caves.js';
 import { buildCanyon } from './canyon.js';
@@ -986,6 +987,14 @@ function updateSelfAvatar() {
   updateGorilla(selfModel, _hp, _he.y, _he.x, _he.z, _ha, _hb);
 }
 
+// ---------- Loading screen (the page, index.html, shows it): the gorilla portrait, progress, and the PLAY button ----------
+const loadingScreen = window.gorlasLoading || null;
+let portrait = null;
+if (loadingScreen) {
+  try { portrait = startPortrait({ canvas: document.getElementById('portrait'), createGorilla, updateGorilla, setGorillaColor }); } catch (e) { /* no portrait: the loading screen still works */ }
+  loadingScreen.set(0.55);
+}
+
 // ---------- Shiny Pebbles wallet, and the shop area ----------
 // With a server, your Shiny Pebbles, cosmetics and daily claim are kept on the server (so they cannot be edited and they follow you).
 // Without one, they are kept in this browser.
@@ -1131,6 +1140,13 @@ function checkTags(now) {
 // Entering VR drops your body by BODY_DROP; leaving VR restores the normal desktop height.
 renderer.xr.addEventListener('sessionstart', () => { rig.position.y = groundRigY(); vel.set(0, 0, 0); unlockAudio(); });
 renderer.xr.addEventListener('sessionend', () => { rig.position.y = world.groundY(rig.position.x, rig.position.z); });
+
+// Everything is built: wait for the sound files, then let the loading screen show its PLAY button.
+// Pressing PLAY is a click, so it also unlocks the sound and removes the portrait.
+if (loadingScreen) {
+  loadingScreen.set(0.8);
+  Promise.race([sound.ready, new Promise((resolve) => setTimeout(resolve, 8000))]).then(() => loadingScreen.ready(() => { unlockAudio(); if (portrait) portrait.stop(); }));
+}
 
 // ---------- Main loop ----------
 const clock = new THREE.Clock(), _pos = new THREE.Vector3(), _dir = new THREE.Vector3(), _q = new THREE.Quaternion(), _d = new THREE.Vector3();
