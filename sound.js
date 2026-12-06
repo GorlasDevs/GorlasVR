@@ -11,8 +11,8 @@ export class Sound {
     const AC = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
     if (AC) {
       this.ctx = new AC(); this.master = this.ctx.createGain(); this.master.gain.value = volume; this.master.connect(this.ctx.destination);
-      this.load();
-    }
+      this.ready = this.load(); // resolves when every sound has been loaded (or failed)
+    } else this.ready = Promise.resolve();
   }
   async load() {
     for (const [name, url] of Object.entries(this.files)) {
