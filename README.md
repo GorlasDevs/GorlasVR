@@ -50,3 +50,15 @@ The lobby's back wall now has a doorway. The layout follows the design drawing (
 **Saving:** with the server set up, your Shiny Pebbles, cosmetics, equipped items and daily claim are saved on the server (tied to your browser's private ID, like your name). Without a server they are saved in the browser.
 
 **Changing prices or items:** edit the same thing in two places: `catalog.js` (the game) and `server/catalog.json` (the server checks every purchase). `node test.js` in the server folder checks that they match. New cosmetics also need a model in `cosmetics.js`. `economy.js` (game) is a copy of `server/economy.js`; keep them the same.
+
+## Voice chat (mics)
+Players in the same room can talk to each other. Voices come from where the gorilla is: louder when close, quieter when far. Voices go straight between players; the server only helps them connect, and nothing is recorded.
+- **Turn it on:** click the **Microphone** button at the top right of the page (do this before putting the headset on, because the browser asks permission there), or press **MIC** on the lobby computer. It cycles **OFF**, **OPEN MIC**, and **PUSH TO TALK**. The mic starts OFF.
+- **On a Quest:** click either thumbstick to mute or unmute. In push-to-talk, hold **A** or **X** to talk. A small mic icon in the corner of your view is green when you are talking, red when muted, gray when ready.
+- **On a computer:** press **M** to mute, hold **V** to talk in push-to-talk.
+- Others see a green mic icon over a gorilla's name tag while that player is talking.
+- Choosing OFF fully releases the microphone, so the browser's mic light goes off.
+- **Limits:** a few networks (strict school or office networks) block direct connections; those players will not hear each other unless a relay (TURN) server is added. There are no player reports, per-player mute or voice moderation yet, so think about that before opening the game to the public.
+
+## Color codes
+Your color (picked with COLOR on the lobby computer) has a color code, like `#1E88E5`. The computer shows your own. Other players in your room see your gorilla in your color, with your color code written under your name on your name tag. The server passes the code along (`color` messages in `server/lobby.js`).
