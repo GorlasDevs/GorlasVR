@@ -6,13 +6,28 @@
 <title>Gorlas</title>
 <style>
   html, body { margin: 0; height: 100%; background: #0a0e13; overflow: hidden; font-family: sans-serif; }
+  /* ---- loading screen ---- */
+  #loading { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 2000; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4vh; transition: opacity 0.5s; }
+  #loading.hide { opacity: 0; pointer-events: none; }
+  #loading canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
+  #portrait { width: min(38vh, 70vw); height: min(38vh, 70vw); }
+  #logo { width: min(46vh, 76vw); height: auto; }
+  #bar { width: min(64vh, 88vw); height: auto; }
+  #play { visibility: hidden; margin-top: 1.2vh; border: 0; cursor: pointer; font: bold 30px monospace; letter-spacing: 6px; padding: 12px 54px; color: #0b2a00; background: #6dff00;
+    clip-path: polygon(0 6px, 6px 6px, 6px 0, calc(100% - 6px) 0, calc(100% - 6px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 6px), 0 calc(100% - 6px)); }
+  #play:hover { background: #9dff4d; }
+  #loadmsg { position: absolute; bottom: 12px; left: 12px; right: 12px; text-align: center; color: #b00020; font: 14px monospace; }
   #info { position: fixed; top: 10px; left: 10px; right: 10px; color: #9fe8c0; font-size: 13px; z-index: 5; pointer-events: none; text-shadow: 0 0 4px #000; }
 </style>
 <script>
   // Show any startup error on screen so a black page is never a mystery.
-  var FILES = ['main.js', 'net.js', 'config.js', 'physics.js', 'forest.js', 'caves.js', 'canyon.js', 'shop.js', 'cosmetics.js', 'economy.js', 'catalog.js', 'voice.js', 'sound.js'];
+  var FILES = ['main.js', 'net.js', 'config.js', 'physics.js', 'forest.js', 'caves.js', 'canyon.js', 'shop.js', 'cosmetics.js', 'economy.js', 'catalog.js', 'voice.js', 'sound.js', 'loading.js'];
   var CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-  function showErr(m) { var i = document.getElementById('info'); if (i) i.innerHTML = '<b style="color:#ff8080">' + m + '</b>'; }
+  function showErr(m) {
+    var i = document.getElementById('info'); if (i) i.innerHTML = '<b style="color:#ff8080">' + m + '</b>';
+    var l = document.getElementById('loadmsg'); if (l) l.innerHTML = m;          // the loading screen covers the page, so show it there too
+    if (window.gorlasLoading) window.gorlasLoading.failed = true;
+  }
   function diagnose() { // a script failed to load: find out which file is missing
     var checks = FILES.map(function (f) {
       return fetch('./' + f + '?c=' + Date.now()).then(function (r) { return r.ok ? null : f + ' (error ' + r.status + ')'; }).catch(function () { return f; });
@@ -40,6 +55,76 @@
 <body>
 <button id="micbtn" style="position:fixed;top:10px;right:10px;z-index:6;padding:8px 12px;border-radius:8px;border:1px solid #44ffaa;background:#10202a;color:#9fe8c0;font-size:13px;cursor:pointer">Microphone</button>
 <div id="info">Quest: Enter VR. Push off the floor and walls with your hands to move. Right stick turns, trigger votes.<br>Computer preview: WASD to move, drag to look, click a map to vote.</div>
+<div id="loading">
+  <canvas id="portrait" width="128" height="128"></canvas>
+  <canvas id="logo"></canvas>
+  <canvas id="bar"></canvas>
+  <button id="play">PLAY</button>
+  <div id="loadmsg"></div>
+</div>
+<script>
+  // ---- loading screen: pixel GORLAS logo, a pixel bar that turns green from left to right, then a PLAY button ----
+  (function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var logo = $('logo'), bar = $('bar'), play = $('play'), box = $('loading');
+
+    // the logo, drawn from a tiny 5x7 pixel font
+    var FONT = {
+      G: ['.###.', '#...#', '#....', '#.###', '#...#', '#...#', '.###.'], O: ['.###.', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+      R: ['####.', '#...#', '#...#', '####.', '#.#..', '#..#.', '#...#'], L: ['#....', '#....', '#....', '#....', '#....', '#....', '#####'],
+      A: ['.###.', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'], S: ['.####', '#....', '#....', '.###.', '....#', '....#', '####.']
+    };
+    var word = 'GORLAS', PX = 9, PY = 14;
+    logo.width = (word.length * 6 - 1) * PX; logo.height = 7 * PY;
+    var lg = logo.getContext('2d'), grad = lg.createLinearGradient(0, 0, 0, logo.height);
+    grad.addColorStop(0, '#8dff1f'); grad.addColorStop(1, '#74f28a'); lg.fillStyle = grad;
+    for (var i = 0; i < word.length; i++) for (var r = 0; r < 7; r++) for (var c = 0; c < 5; c++) {
+      if (FONT[word[i]][r][c] === '#') lg.fillRect((i * 6 + c) * PX, r * PY, PX, PY);
+    }
+
+    // the bar: a row of little pixel symbols, gray until the loading reaches them, then green
+    var COLS = 22, GW = 5, GH = 5, CELL = 6, seed = 20261206, cells = [];
+    var rnd = function () { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+    bar.width = (COLS * (GW + 1) - 1) * CELL; bar.height = GH * CELL;
+    for (var cc = 0; cc < COLS; cc++) for (var gy = 0; gy < GH; gy++) for (var gx = 0; gx < GW; gx++) {
+      if (rnd() < 0.55) cells.push({ x: (cc * (GW + 1) + gx) * CELL, y: gy * CELL, light: rnd() < 0.5 });
+    }
+    var bg = bar.getContext('2d');
+    function drawBar(p) {
+      bg.clearRect(0, 0, bar.width, bar.height);
+      var edge = p * bar.width;
+      for (var k = 0; k < cells.length; k++) {
+        var cell = cells[k], on = cell.x + CELL / 2 < edge;
+        bg.fillStyle = on ? (cell.light ? '#4dff00' : '#2ed400') : (cell.light ? '#9a9a9a' : '#6f6f6f');
+        bg.fillRect(cell.x, cell.y, CELL, CELL);
+      }
+    }
+
+    // progress: main.js reports real steps (set), and says when everything is ready (ready).
+    // The green never moves faster than "minMs" allows, so it creeps right instead of jumping.
+    var L = window.gorlasLoading = { target: 0.1, shown: 0, isReady: false, onPlay: null, start: performance.now(), minMs: 3500, done: false, failed: false };
+    L.set = function (p) { if (p > L.target) L.target = p; };
+    L.ready = function (onPlay) { L.onPlay = onPlay; L.isReady = true; };
+    function tick(t) {
+      if (L.failed || L.done) return;
+      var elapsed = t - L.start;
+      var creep = Math.min(0.45, elapsed / 40000);                        // so it never looks frozen while files download
+      var goal = L.isReady ? 1 : Math.min(0.9, Math.max(L.target, creep)); // 90% until everything is really ready
+      var want = Math.min(goal, Math.min(1, elapsed / L.minMs));
+      var dt = Math.min(100, t - (L.last || t)); L.last = t;                  // time-based smoothing, so it looks the same at any frame rate
+      L.shown += (want - L.shown) * (1 - Math.exp(-dt / 250));
+      if (L.isReady && L.shown > 0.985) { L.done = true; L.shown = 1; play.style.visibility = 'visible'; }
+      drawBar(L.shown);
+      requestAnimationFrame(tick);
+    }
+    drawBar(0); requestAnimationFrame(tick);
+
+    play.onclick = function () {
+      box.className = 'hide'; setTimeout(function () { box.style.display = 'none'; }, 600);
+      try { if (L.onPlay) L.onPlay(); } catch (e) { /* the game still starts */ }
+    };
+  })();
+</script>
 <script type="module" src="./main.js"></script>
 </body>
 </html>
