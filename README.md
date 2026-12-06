@@ -63,3 +63,13 @@ Players in the same room can talk to each other. Voices come from where the gori
 
 ## Color codes
 Your color (picked with COLOR on the lobby computer) has a color code, like `#1E88E5`. The computer shows your own. Other players in your room see your gorilla in your color, with your color code written under your name on your name tag. The server passes the code along (`color` messages in `server/lobby.js`).
+
+## Sound effects
+The sound files are in the `sounds/` folder, and `sound.js` plays them.
+- `tagged.wav`: plays for you when you get tagged.
+- `tag-bonus.wav`: plays for you when you tag someone.
+- `round-end.wav`: plays when a round ends (everyone infected, time up, or a practice game running out).
+- `grass-step.mp3`: plays when your hand touches grass (the Forest's ground).
+- `stone-step.mp3`: plays when your hand touches stone: the Forest's stone walls and blocks, and everything in the Caves and the Canyon.
+- The lobby, the shop and the Forest's trees make no step sound. Each map lists which sound each kind of surface makes in its `sounds:` line (in `forest.js`, `caves.js`, `canyon.js`).
+- Browsers only play sound after a click, so the very first sounds wait until you have clicked or put the headset on.
