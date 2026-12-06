@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SERVER_URL } from './config.js';
 import { Net } from './net.js';
 import { Voice } from './voice.js';
+import { Sound } from './sound.js';
 import { buildForest } from './forest.js';
 import { buildCaves } from './caves.js';
 import { buildCanyon } from './canyon.js';
@@ -229,9 +230,15 @@ function updateMicButton() {
   if (!micBtn) return;
   micBtn.textContent = voice.blocked ? 'Microphone blocked: allow it in the browser' : voice.mode === 'OFF' ? 'Microphone is off. Click to turn it on' : `Microphone: ${voice.mode === 'OPEN' ? 'open mic' : 'push to talk'}. Click to change`;
 }
-if (micBtn) { if (!voice.supported) micBtn.style.display = 'none'; micBtn.onclick = () => { voice.unlock(); voice.cycleMode().then(updateMicButton); }; }
+if (micBtn) { if (!voice.supported) micBtn.style.display = 'none'; micBtn.onclick = () => { unlockAudio(); voice.cycleMode().then(updateMicButton); }; }
 voice.autoStart().then(updateMicButton); updateMicButton();
-addEventListener('pointerdown', () => voice.unlock()); // browsers only allow sound after a click
+// Sound effects (files in sounds/). Footsteps play when a hand touches grass or stone; the rest are for tagging and round ends.
+const sound = new Sound({
+  grass: './sounds/grass-step.mp3', stone: './sounds/stone-step.mp3',
+  tagged: './sounds/tagged.wav', tagBonus: './sounds/tag-bonus.wav', roundEnd: './sounds/round-end.wav',
+});
+function unlockAudio() { voice.unlock(); sound.unlock(); } // browsers only allow sound after a click
+addEventListener('pointerdown', unlockAudio);
 let currentRoom = null;       // { code, public } while you are in a room
 let privDraft = '';           // digits typed for a private room
 let netBusy = false;          // true while waiting for the server
@@ -423,7 +430,7 @@ function pressComputer(id) {
   else if (id === 'color') { colorIdx = (colorIdx + 1) % HAND_COLORS.length; for (const h of hands) h.baseColor = HAND_COLORS[colorIdx][1]; shopArea.refresh(); sendMyColor(); }
   else if (id === 'turn') turnIdx = (turnIdx + 1) % TURN_MODES.length;
   else if (id === 'mic') { // off -> open mic -> push to talk -> off
-    voice.unlock();
+    unlockAudio();
     voice.cycleMode().then((ok) => { compMsg = ok || voice.mode === 'OFF' ? '' : 'microphone blocked: allow it in the browser'; screen.redraw(); updateMicButton(); });
   }
   compHover = ''; screen.redraw();
@@ -598,7 +605,7 @@ for (let i = 0; i < 2; i++) {
   laser.scale.z = 1.5; ctrl.add(laser);
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(HAND_RADIUS, 16, 16), std(HAND_COLORS[colorIdx][1], { roughness: 1 }));
   mesh.visible = false; rig.add(mesh);             // the visible "gorilla hand" (follows the virtual hand)
-  ctrl.addEventListener('selectstart', () => voice.unlock());
+  ctrl.addEventListener('selectstart', unlockAudio);
   const h = { ctrl, grip, laser, mesh, src: null, last: new THREE.Vector3(), hasLast: false, baseColor: HAND_COLORS[colorIdx][1], touching: false, wasTouching: false, trigWas: false, snapReady: true };
   ctrl.addEventListener('connected', (e) => { h.src = e.data; });
   ctrl.addEventListener('disconnected', () => { h.src = null; });
@@ -635,11 +642,15 @@ addCollider(DOOR_W / 2, 0, -6.6, 6.6, ROOM.h, -5.9);           // back wall, rig
 addCollider(-DOOR_W / 2, 3, -6.6, DOOR_W / 2, ROOM.h, -5.9);   // above the doorway
 // A world says where the floor is, what is solid, and where the water is. The maps (forest.js, caves.js) have the same shape.
 // obbs are boxes that can be turned (the shop wings); shop.js fills them in.
-const lobbyWorld = { name: 'Lobby', bounds: { minX: -80, maxX: 80, minZ: -80, maxZ: 80, ceiling: ROOM.h }, groundY: () => 0, colliders: COLLIDERS, obbs: [], revolved: [], water: null, fog: null, sky: 0x0a0e13 };
+const lobbyWorld = { name: 'Lobby', bounds: { minX: -80, maxX: 80, minZ: -80, maxZ: 80, ceiling: ROOM.h }, groundY: () => 0, colliders: COLLIDERS, obbs: [], revolved: [], water: null, fog: null, sky: 0x0a0e13, sounds: {} };
 let world = lobbyWorld;
 const groundRigY = () => world.groundY(rig.position.x, rig.position.z) - BODY_DROP; // where your body rests
 
 const _cp = new THREE.Vector3(), _cr = {}, _lc = new THREE.Vector3(), _bp = new THREE.Vector3();
+// What kind of surface the last collide() touched: 'ground', 'wall', 'box' (blocks and stands), 'revolved' (trunks, cones, pillars) or 'none'.
+// Maps say which sound each kind makes (world.sounds), so a hand can play the right footstep.
+let hitKind = 'none';
+function kind(k) { if (hitKind === 'none' || (hitKind === 'ground' && k !== 'ground')) hitKind = k; }
 // Pushes a sphere (center cx,cy,cz) out of one box, adding the push to `out`. Returns true if they touched.
 function pushOutOfBox(b, cx, cy, cz, r, out) {
   _lc.set(cx, cy, cz); b.clampPoint(_lc, _cp);
@@ -654,16 +665,16 @@ function pushOutOfBox(b, cx, cy, cz, r, out) {
 }
 // Tests a sphere against the floor, walls and props. If it overlaps, `out` becomes the push that moves it clear; returns true.
 function collide(c, r, out) {
-  out.set(0, 0, 0); let hit = false;
+  out.set(0, 0, 0); let hit = false; hitKind = 'none';
   const B = world.bounds, gy = world.groundY(c.x, c.z);
-  if (c.y < gy + r) { out.y += gy + r - c.y; hit = true; } else if (c.y > B.ceiling - r) { out.y += B.ceiling - r - c.y; hit = true; }
-  if (c.x < B.minX + r) { out.x += B.minX + r - c.x; hit = true; } else if (c.x > B.maxX - r) { out.x += B.maxX - r - c.x; hit = true; }
-  if (c.z < B.minZ + r) { out.z += B.minZ + r - c.z; hit = true; } else if (c.z > B.maxZ - r) { out.z += B.maxZ - r - c.z; hit = true; }
-  for (const b of world.colliders) if (pushOutOfBox(b, c.x, c.y, c.z, r, out)) hit = true;
+  if (c.y < gy + r) { out.y += gy + r - c.y; hit = true; kind('ground'); } else if (c.y > B.ceiling - r) { out.y += B.ceiling - r - c.y; hit = true; kind('wall'); }
+  if (c.x < B.minX + r) { out.x += B.minX + r - c.x; hit = true; kind('wall'); } else if (c.x > B.maxX - r) { out.x += B.maxX - r - c.x; hit = true; kind('wall'); }
+  if (c.z < B.minZ + r) { out.z += B.minZ + r - c.z; hit = true; kind('wall'); } else if (c.z > B.maxZ - r) { out.z += B.maxZ - r - c.z; hit = true; kind('wall'); }
+  for (const b of world.colliders) if (pushOutOfBox(b, c.x, c.y, c.z, r, out)) { hit = true; kind('box'); }
   for (const o of world.obbs || []) { // turned boxes: move the sphere into the box's own space, test, and turn the push back
     const dx = c.x - o.x, dz = c.z - o.z; _bp.set(0, 0, 0);
     if (pushOutOfBox(o.box, dx * o.cos - dz * o.sin, c.y, dx * o.sin + dz * o.cos, r, _bp)) {
-      out.x += _bp.x * o.cos + _bp.z * o.sin; out.z += -_bp.x * o.sin + _bp.z * o.cos; out.y += _bp.y; hit = true;
+      out.x += _bp.x * o.cos + _bp.z * o.sin; out.z += -_bp.x * o.sin + _bp.z * o.cos; out.y += _bp.y; hit = true; kind('box');
     }
   }
   for (const rc of world.revolved) { // trunks and cones: shapes spun around an upright center line
@@ -672,7 +683,7 @@ function collide(c, r, out) {
     const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0;
     for (const poly of rc.polys) {
       const p = pushOutOfPoly(poly, d, c.y, r, _cr);
-      if (p) { out.x += ux * p[0]; out.z += uz * p[0]; out.y += p[1]; hit = true; }
+      if (p) { out.x += ux * p[0]; out.z += uz * p[0]; out.y += p[1]; hit = true; kind('revolved'); }
     }
   }
   return hit;
@@ -718,8 +729,9 @@ function locomotion(dt) {
     _hd.copy(_virt).sub(h.last).applyQuaternion(rig.quaternion); // how far the hand moved relative to your body, in world axes
     h.last.copy(_virt);
     _hw.copy(_virt).applyQuaternion(rig.quaternion).add(rig.position); // hand position in the world
+    let surface = 'none';
     if (collide(_hw, HAND_RADIUS, _push)) {
-      h.touching = true; touching++;
+      surface = hitKind; h.touching = true; touching++;
       _nrm.copy(_push).normalize();
       // sliding along the surface drags your body the opposite way; pressing into it pushes you out of it
       _v2.copy(_hd).addScaledVector(_nrm, -_hd.dot(_nrm)).negate().add(_push);
@@ -728,7 +740,11 @@ function locomotion(dt) {
       _swim.addScaledVector(_hd, -WATER_GRIP); stroking++;
     }
     h.mesh.material.color.setHex(h.touching ? 0x44ffaa : h.baseColor);
-    if (h.touching && !h.wasTouching) pulse(h, 0.25, 30);
+    if (h.touching && !h.wasTouching) {
+      pulse(h, 0.25, 30);
+      const step = !swimming && world.sounds && world.sounds[surface]; // grass, stone, or nothing for this kind of surface
+      if (step) sound.play(step, { volume: 0.6, rate: 0.92 + Math.random() * 0.16, key: step + (h === hands[0] ? 'L' : 'R'), minGap: 110 });
+    }
     h.wasTouching = h.touching;
   }
   const floorY = groundRigY();
@@ -761,7 +777,7 @@ function locomotion(dt) {
 
 // ---------- Desktop preview (Chromebook, no headset) ----------
 const keys = {}; let yaw = 0, pitch = 0, dragging = false;
-addEventListener('keydown', (e) => { keys[e.code] = true; if (e.code === 'KeyM' && !e.repeat) voice.toggleMute(); voice.unlock(); }); addEventListener('keyup', (e) => { keys[e.code] = false; });
+addEventListener('keydown', (e) => { keys[e.code] = true; if (e.code === 'KeyM' && !e.repeat) voice.toggleMute(); unlockAudio(); }); addEventListener('keyup', (e) => { keys[e.code] = false; });
 renderer.domElement.addEventListener('pointerdown', () => { dragging = true; });
 addEventListener('pointerup', () => { dragging = false; });
 addEventListener('pointermove', (e) => { if (dragging && !renderer.xr.isPresenting) { yaw -= e.movementX * 0.004; pitch = THREE.MathUtils.clamp(pitch - e.movementY * 0.004, -1.2, 1.2); } });
@@ -1080,12 +1096,13 @@ function startLocalGame(name) {
 function markInfected(ev) {
   if (!game) return;
   game.infected.add(ev.id); refreshInfectionLooks(); hud.redraw();
-  if (ev.id === net.id) for (const h of hands) pulse(h, 1, 300);
+  if (ev.id === net.id) { for (const h of hands) pulse(h, 1, 300); sound.play('tagged'); }      // you got tagged
+  else if (ev.by === net.id) sound.play('tagBonus');                                             // you tagged someone
 }
 function endGame(ev) {
   if (roomInfo) { roomInfo.phase = 'ended'; lastSecond = -1; }
   if (!game) return;
-  game.over = true;
+  game.over = true; sound.play('roundEnd');
   game.result = ev.winner === 'survivors' ? 'TIME UP: SURVIVORS WIN!' : ev.winner === 'infected' ? 'EVERYONE IS INFECTED!' : 'GAME OVER';
   hud.redraw();
 }
@@ -1112,7 +1129,7 @@ function checkTags(now) {
 }
 
 // Entering VR drops your body by BODY_DROP; leaving VR restores the normal desktop height.
-renderer.xr.addEventListener('sessionstart', () => { rig.position.y = groundRigY(); vel.set(0, 0, 0); voice.unlock(); });
+renderer.xr.addEventListener('sessionstart', () => { rig.position.y = groundRigY(); vel.set(0, 0, 0); unlockAudio(); });
 renderer.xr.addEventListener('sessionend', () => { rig.position.y = world.groundY(rig.position.x, rig.position.z); });
 
 // ---------- Main loop ----------
@@ -1196,7 +1213,8 @@ renderer.setAnimationLoop((time) => {
   if (game && game.local) {
     const both = renderer.xr.isPresenting ? hands.every((h) => h.src?.gamepad?.buttons[1]?.pressed) : !!keys.Escape;
     exitHold = both ? exitHold + dt : 0;
-    if (exitHold > 1.2 || now >= game.endsAt) { exitHold = 0; returnToLobby(); }
+    const timedOut = now >= game.endsAt;
+    if (exitHold > 1.2 || timedOut) { exitHold = 0; if (timedOut) sound.play('roundEnd'); returnToLobby(); }
   }
   if (game) { checkTags(now); const hs = Math.ceil((game.endsAt - now) / 1000); if (hs !== hudSec) { hudSec = hs; hud.redraw(); } }
   voice.update(now);
