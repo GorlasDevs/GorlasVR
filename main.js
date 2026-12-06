@@ -7,6 +7,7 @@ import { Net } from './net.js';
 import { Voice } from './voice.js';
 import { buildForest } from './forest.js';
 import { buildCaves } from './caves.js';
+import { buildCanyon } from './canyon.js';
 import { pushOutOfPoly } from './physics.js';
 import { CATALOG } from './catalog.js';
 import * as economy from './economy.js';
@@ -571,7 +572,7 @@ function leaveRoomLocal(msg) {
   startNewRound(performance.now()); compMsg = msg;
 }
 // Each map is built far from the lobby (and from the other maps) so they never overlap.
-const MAP_BUILDERS = { Forest: () => buildForest(300, 0), Caves: () => buildCaves(600, 0) };
+const MAP_BUILDERS = { Forest: () => buildForest(300, 0), Caves: () => buildCaves(600, 0), Canyon: () => buildCanyon(900, 0) };
 function myColorHex() { return '#' + HAND_COLORS[colorIdx][1].toString(16).padStart(6, '0').toUpperCase(); } // your color code
 function sendMyColor() { if (currentRoom) net.send({ t: 'color', hex: myColorHex() }); }
 function ensureMap(name) {
