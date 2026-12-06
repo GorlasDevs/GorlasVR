@@ -149,6 +149,7 @@ export function buildCaves(ox = 0, oz = 0) {
     colliders, revolved,
     water: { contains: (x, y, z) => y < POOL.surface && (x - ox - POOL.x) ** 2 + (z - oz - POOL.z) ** 2 < (POOL.R * 0.975) ** 2 },
     fog: { color: 0x0b0e13, near: 6, far: 50 }, sky: 0x0b0e13,
+    sounds: { ground: 'stone', wall: 'stone', box: 'stone', revolved: 'stone' },
   };
   return { name: 'Caves', group, world, spawns, center: { x: ox, z: oz } };
 }
