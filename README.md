@@ -32,7 +32,8 @@ The game server lives in `server/` (setup steps in `server/README.md`). After it
 - **Voting alone, outside a room:** sends you to that map to practice. Hold both grips (Escape on a computer) to go back to the lobby.
 - **Forest** (`forest.js`): stone walls, pine trees made of cones that you can climb, and a pond you can swim in.
 - **Caves** (`caves.js`): a dark cavern lit by glowing crystals, with pillars, stalagmites and stalactites you can grab, rock ledges to climb, and an underground pool.
-- **Infection:** one player starts infected (red). Tag healthy players with your hands. The game ends when everyone is infected or after 5 minutes, then everyone returns to the lobby. Maps that are not built yet (Monk.co, Canyon, Beach) play the Forest for now.
+- **Canyon** (`canyon.js`): a red-rock desert canyon with tall layered cliff walls, flat-topped mesas and mushroom-shaped hoodoos you can climb, a natural stone arch, rock ledges up the cliffs, cacti, and a small oasis you can swim in.
+- **Infection:** one player starts infected (red). Tag healthy players with your hands. The game ends when everyone is infected or after 5 minutes, then everyone returns to the lobby. Maps that are not built yet (Monk.co, Beach) play the Forest for now.
 - To test a game alone in a room, set `MIN_PLAYERS=1` on the server, or just vote: a majority of one starts it (a solo game is practice: nobody is infected).
 
 ## Player model
