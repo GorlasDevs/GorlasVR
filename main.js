@@ -38,7 +38,7 @@ const ROOM = { w: 12, d: 12, h: 4 };
 
 // ---------- Helpers ----------
 // Players with these names get a rainbow name (name tags, the computer screen).
-const RAINBOW_NAMES = ['SILVERBERRY', 'TEST', 'NEONVR', 'GORLASDEVS'];
+const RAINBOW_NAMES = ['SILVERBERRY', 'TEST', 'NEONVR'];
 const isRainbow = (n) => RAINBOW_NAMES.includes(String(n).toUpperCase());
 const uiPanels = []; // every panel you can point at and press: { mesh, buttonAt(uv), press(id), setHover(id) }
 // Draws text centered at cx. Set the font, size and textAlign = 'center' first. Rainbow names shift color over time.
@@ -313,7 +313,7 @@ function compButtons() {
   return [
     { id: 'room', label: 'ROOM', sub: currentRoom ? 'room ' + currentRoom.code : 'not in a room', x: 40, y: 150, w: 300, h: 190 },
     { id: 'account', label: 'ACCOUNT', sub: playerName || 'set your name', x: 362, y: 150, w: 300, h: 190 },
-    { id: 'color', label: 'COLOR', sub: HAND_COLORS[colorIdx][0], x: 684, y: 150, w: 300, h: 190 },
+    { id: 'color', label: 'COLOR', sub: HAND_COLORS[colorIdx][0] + ' ' + myColorHex(), x: 684, y: 150, w: 300, h: 190 },
     { id: 'turn', label: 'TURN', sub: TURN_MODES[turnIdx], x: 40, y: 370, w: 300, h: 190 },
     { id: 'mic', label: 'MIC', sub: voice.blocked ? 'BLOCKED' : voice.muted ? 'MUTED' : { OFF: 'OFF', OPEN: 'OPEN MIC', PUSH: 'PUSH TO TALK' }[voice.mode], x: 362, y: 370, w: 300, h: 190 }];
 }
@@ -394,6 +394,7 @@ async function joinFlow(request) {
   if (!r.ok) { compMsg = r.error || 'could not join'; return; }
   currentRoom = { code: r.room, public: r.public };
   clearRemotes(); r.players.forEach(addRemote);
+  sendMyColor();
   voice.closeAll(); voice.selfId = net.id; r.players.forEach((p) => voice.connectTo(p.id)); // start voice chat with everyone already here
   roomInfo = { phase: r.phase, at: performance.now(), total: 30, secs: null, players: 1, min: 2 };
   if (r.lobby) applyLobbyInfo(r.lobby);
@@ -418,7 +419,7 @@ function pressComputer(id) {
   else if (id === 'pjoin') { if (privDraft.length === 4) runBusy(() => joinFlow(() => net.joinPrivate(privDraft))); else compMsg = 'type 4 digits'; }
   else if (id === 'leave') { net.leave(); leaveRoomLocal(''); }
   else if (id === 'back') compPage = compPage === 'private' ? 'room' : 'menu';
-  else if (id === 'color') { colorIdx = (colorIdx + 1) % HAND_COLORS.length; for (const h of hands) h.baseColor = HAND_COLORS[colorIdx][1]; shopArea.refresh(); }
+  else if (id === 'color') { colorIdx = (colorIdx + 1) % HAND_COLORS.length; for (const h of hands) h.baseColor = HAND_COLORS[colorIdx][1]; shopArea.refresh(); sendMyColor(); }
   else if (id === 'turn') turnIdx = (turnIdx + 1) % TURN_MODES.length;
   else if (id === 'mic') { // off -> open mic -> push to talk -> off
     voice.unlock();
@@ -571,6 +572,8 @@ function leaveRoomLocal(msg) {
 }
 // Each map is built far from the lobby (and from the other maps) so they never overlap.
 const MAP_BUILDERS = { Forest: () => buildForest(300, 0), Caves: () => buildCaves(600, 0) };
+function myColorHex() { return '#' + HAND_COLORS[colorIdx][1].toString(16).padStart(6, '0').toUpperCase(); } // your color code
+function sendMyColor() { if (currentRoom) net.send({ t: 'color', hex: myColorHex() }); }
 function ensureMap(name) {
   if (!maps[name]) { maps[name] = MAP_BUILDERS[name](); maps[name].group.visible = false; scene.add(maps[name].group); }
   return maps[name];
@@ -860,26 +863,29 @@ function makeMicIcon() { // shown over a player while they are talking
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); sp.scale.set(0.13, 0.13, 1); return sp;
 }
-function makeTag(name) {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+function makeTag(name, code) { // the floating name tag: the name, and the player's color code underneath
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
   const g = c.getContext('2d'), tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  let codeText = code || '';
   const draw = () => {
-    g.clearRect(0, 0, 512, 128); g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 0, 512, 128);
-    g.fillStyle = '#fff'; g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; fillName(g, name || '?', 256, 90);
+    g.clearRect(0, 0, 512, 160); g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 0, 512, 160);
+    g.fillStyle = '#fff'; g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; fillName(g, name || '?', 256, 82);
+    if (codeText) { g.fillStyle = codeText; g.fillRect(150, 106, 28, 28); g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(150, 106, 28, 28); g.fillStyle = '#cfd8dc'; g.font = 'bold 32px monospace'; g.textAlign = 'left'; g.fillText(codeText, 192, 132); }
     tex.needsUpdate = true;
   };
   draw();
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); sp.scale.set(0.5, 0.125, 1);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex })); sp.scale.set(0.5, 0.156, 1);
+  sp.userData.setCode = (v) => { codeText = v; draw(); };
   if (isRainbow(name)) sp.userData.animate = draw; // rainbow tags are redrawn a few times a second
   return sp;
 }
 function addRemote(p) {
   if (remotes.has(p.id)) return;
-  const base = new THREE.Color().setHSL((parseInt(p.id, 10) * 0.137) % 1, 0.6, 0.45);
+  const base = /^#[0-9A-Fa-f]{6}$/.test(p.color || '') ? new THREE.Color(p.color) : new THREE.Color().setHSL((parseInt(p.id, 10) * 0.137) % 1, 0.6, 0.45); // the color they picked
   const model = createGorilla(base);
   setGorillaOutfit(model, p.outfit);
-  const tag = makeTag(p.name); tag.position.set(0, 0.45, 0); model.root.add(tag);
-  const mic = makeMicIcon(); mic.position.set(0, 0.62, 0); mic.visible = false; model.root.add(mic);
+  const tag = makeTag(p.name, p.color); tag.position.set(0, 0.47, 0); model.root.add(tag);
+  const mic = makeMicIcon(); mic.position.set(0, 0.68, 0); mic.visible = false; model.root.add(mic);
   model.all.visible = false; scene.add(model.all); // hidden until their first position arrives
   // head/hl/hr only hold their smoothed positions; the gorilla is drawn from them each frame
   remotes.set(p.id, { name: p.name, tag, mic, tagAt: 0, model, base, head: new THREE.Object3D(), hl: new THREE.Object3D(), hr: new THREE.Object3D(), tgt: null });
@@ -924,6 +930,7 @@ function onNetEvent(ev) {
   if (ev.t === 'peer_join') { addRemote(ev); refreshInfectionLooks(); }
   else if (ev.t === 'peer_leave') { removeRemote(ev.id); voice.drop(ev.id); if (game) { game.ids.delete(ev.id); game.infected.delete(ev.id); hud.redraw(); } }
   else if (ev.t === 'state') { const r = remotes.get(ev.id); if (r) setRemoteTarget(r, ev.s); return; }
+  else if (ev.t === 'color') { const r = remotes.get(ev.id); if (r) { r.base.set(ev.hex); r.tag.userData.setCode(ev.hex); refreshInfectionLooks(); } return; }
   else if (ev.t === 'rtc') { voice.handle(ev.from, ev.data); return; }
   else if (ev.t === 'outfit') { const r = remotes.get(ev.id); if (r) setGorillaOutfit(r.model, ev.items); return; }
   else if (ev.t === 'lobby') { if (currentRoom) { applyLobbyInfo(ev); if (ev.reset) returnToLobby(); } }
