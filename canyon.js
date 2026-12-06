@@ -157,6 +157,7 @@ export function buildCanyon(ox = 0, oz = 0) {
     colliders, revolved,
     water: { contains: (x, y, z) => y < OASIS.surface && (x - ox - OASIS.x) ** 2 + (z - oz - OASIS.z) ** 2 < (OASIS.R * 0.975) ** 2 },
     fog: { color: 0xe6c9a3, near: 35, far: 120 }, sky: 0x9ccbf0,
+    sounds: { ground: 'stone', wall: 'stone', box: 'stone', revolved: 'stone' },
   };
   return { name: 'Canyon', group, world, spawns, center: { x: ox, z: oz } };
 }
