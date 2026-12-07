@@ -43,7 +43,7 @@ export function buildCanyon(ox = 0, oz = 0) {
   const colliders = [], revolved = [];
 
   // ----- sun and sky -----
-  group.add(new THREE.HemisphereLight(0xcfe6ff, 0x8a4b2d, 1.0));
+  group.add(new THREE.HemisphereLight(0xffeeb0, 0x8a4b2d, 1.0));
   const sun = new THREE.DirectionalLight(0xfff0d0, 1.7); sun.position.set(-30, 60, 25); group.add(sun, sun.target);
 
   // ----- ground: sand with soft dunes, a darker dry riverbed, and an oasis pool -----
@@ -156,7 +156,7 @@ export function buildCanyon(ox = 0, oz = 0) {
     groundY: (x, z) => groundLocal(x - ox, z - oz),
     colliders, revolved,
     water: { contains: (x, y, z) => y < OASIS.surface && (x - ox - OASIS.x) ** 2 + (z - oz - OASIS.z) ** 2 < (OASIS.R * 0.975) ** 2 },
-    fog: { color: 0xe6c9a3, near: 35, far: 120 }, sky: 0x9ccbf0,
+    fog: { color: 0xf2d467, near: 35, far: 120 }, sky: 0xffd84a, // a yellow sky, and yellow haze in the distance
     sounds: { ground: 'stone', wall: 'stone', box: 'stone', revolved: 'stone' },
   };
   return { name: 'Canyon', group, world, spawns, center: { x: ox, z: oz } };
