@@ -116,7 +116,15 @@ assert.ok(spam.sock.closed);
   assert.strictEqual(start.infected.length, 1);
   assert.deepStrictEqual([...start.players].sort(), [p1.c.id, p2.c.id].sort());
   assert.strictEqual(start.secs, 300);
+  assert.strictEqual(start.countdown, 5, 'the game starts with a 5 second black screen');
   const [tagger, victim] = start.infected[0] === p1.c.id ? [p1, p2] : [p2, p1];
+
+  // nobody can tag during the black-screen countdown
+  const closeBy = [0, 0, 0, 0, 0.2, 1, 0, -0.2, 1, 0];
+  tagger.say({ t: 'state', s: closeBy }); victim.say({ t: 'state', s: closeBy });
+  tagger.say({ t: 'tag', target: victim.c.id });
+  assert.strictEqual(victim.last('infected'), undefined, 'tags are ignored while the screen is black');
+  clock += 5100; // the countdown ends
 
   // tagging needs both players to be close together
   const near = [0, 0, 0, 0, 0.2, 1, 0, -0.2, 1, 0], far = [50, 0, 50, 0, 50, 1, 50, 50, 1, 50];
@@ -152,7 +160,7 @@ assert.ok(spam.sock.closed);
   assert.ok(p1.last('start'));
   clock += 299000; lobby.tick();
   assert.strictEqual(p1.inbox.filter((m) => m.t === 'end').length, 1, 'not over yet at 4:59');
-  clock += 2000; lobby.tick();
+  clock += 8000; lobby.tick(); // 5 minutes of play, which start after the 5 second black screen
   const lastEnd = [...p1.inbox].reverse().find((m) => m.t === 'end');
   assert.strictEqual(lastEnd.reason, 'time'); assert.strictEqual(lastEnd.winner, 'survivors');
 
