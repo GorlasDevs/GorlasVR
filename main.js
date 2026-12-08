@@ -1068,6 +1068,29 @@ const micHud = makePanel(0.07, 0.07, 128, (g, w, h) => { // your microphone: gre
 });
 micHud.mesh.material.depthTest = false; micHud.mesh.renderOrder = 999; micHud.mesh.position.set(0.32, -0.26, -0.9); micHud.mesh.visible = false;
 camera.add(micHud.mesh);
+
+// ---------- Start countdown: a black screen for the first seconds of every game ----------
+// You cannot see, move, or tag until it ends (the server also ignores tags during this time).
+const COUNTDOWN_SECONDS = 5; // used for practice games; online games use the server's number
+let countdownSec = -1;
+const blackout = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, depthTest: false, depthWrite: false }));
+blackout.renderOrder = 1000; blackout.position.set(0, 0, -0.6); blackout.visible = false; camera.add(blackout); // covers everything, in both eyes
+const countdownPanel = makePanel(0.9, 0.56, 512, (g, w, h) => {
+  g.clearRect(0, 0, w, h);
+  if (!game) return;
+  const left = Math.max(0, Math.ceil((game.startsAt - performance.now()) / 1000));
+  g.textAlign = 'center';
+  g.fillStyle = '#9fb0b9'; g.font = 'bold 40px sans-serif'; g.fillText('GET READY', w / 2, 56);
+  g.fillStyle = '#ffffff'; g.font = 'bold 190px sans-serif'; g.fillText(String(left), w / 2, 232);
+  g.fillStyle = '#cfd8dc'; g.font = '34px sans-serif'; g.fillText(`you can see in ${left} second${left === 1 ? '' : 's'}`, w / 2, 292);
+  if (game.local) { g.fillStyle = '#9fe8c0'; g.font = 'bold 38px sans-serif'; g.fillText('PRACTICE', w / 2, 352); }
+  else if (game.infected.has(net.id)) { g.fillStyle = '#ff6e6e'; g.font = 'bold 42px sans-serif'; g.fillText('YOU ARE INFECTED', w / 2, 352); }
+  else { g.fillStyle = '#7dff9f'; g.font = 'bold 42px sans-serif'; g.fillText('YOU ARE HEALTHY', w / 2, 352); }
+  g.fillStyle = '#7c8a92'; g.font = '28px sans-serif'; g.fillText('no moving or tagging yet', w / 2, 400);
+});
+Object.assign(countdownPanel.mesh.material, { transparent: true, depthTest: false, depthWrite: false });
+countdownPanel.mesh.renderOrder = 1001; countdownPanel.mesh.position.set(0, 0, -0.9); countdownPanel.mesh.visible = false;
+camera.add(countdownPanel.mesh);
 const _vf = new THREE.Vector3(), _vu = new THREE.Vector3();
 
 function refreshInfectionLooks() { // infected players (and your own hands) turn red
@@ -1075,11 +1098,19 @@ function refreshInfectionLooks() { // infected players (and your own hands) turn
   for (const h of hands) h.baseColor = me ? 0xd32f2f : HAND_COLORS[colorIdx][1];
   for (const [id, r] of remotes) setGorillaColor(r.model, game && game.infected.has(id) ? INFECTED_COLOR : r.base);
 }
+// While you cannot move, your head is held at one spot, even if you walk around your real room.
+const _lockAt = new THREE.Vector3(); let lockSet = false;
+function holdStill() {
+  camera.getWorldPosition(_hp);
+  if (!lockSet) { _lockAt.copy(_hp); lockSet = true; }
+  rig.position.x += _lockAt.x - _hp.x; rig.position.z += _lockAt.z - _hp.z; vel.set(0, 0, 0);
+  for (const h of hands) h.hasLast = false; // so there is no jump when movement comes back
+}
 function teleport(x, z, face) {
   rig.position.set(x, world.groundY(x, z) - BODY_DROP, z); vel.set(0, 0, 0);
   if (face) { rig.rotation.y = Math.atan2(-(face.x - x), -(face.z - z)); yaw = rig.rotation.y; }
   for (const h of hands) h.hasLast = false;
-  lastSend = 0;
+  lastSend = 0; lockSet = false;
 }
 // Moves you onto a map. A map that is not built yet plays the Forest instead.
 function enterMap(name, spotIndex, extra) {
@@ -1094,13 +1125,15 @@ function startGame(ev) {
   roomInfo = { ...(roomInfo || {}), phase: 'playing', at: performance.now() };
   slotPanels.forEach((p) => p.redraw()); lastSecond = -1;
   if (!ev.players.includes(net.id)) return;               // you joined late: wait in the lobby for the next round
-  enterMap(ev.map, ev.players.indexOf(net.id), { ids: new Set(ev.players), infected: new Set(ev.infected), endsAt: performance.now() + ev.secs * 1000 });
+  const startsAt = performance.now() + (ev.countdown || 0) * 1000; // the black screen lasts until then
+  enterMap(ev.map, ev.players.indexOf(net.id), { ids: new Set(ev.players), infected: new Set(ev.infected), startsAt, endsAt: startsAt + ev.secs * 1000 });
   if (game.infected.has(net.id)) for (const h of hands) pulse(h, 1, 300);
 }
 // Voting while you are not in a room sends you to that map alone, to practice.
 function startLocalGame(name) {
   if (game) return;
-  enterMap(name, 0, { local: true, ids: new Set(['me']), infected: new Set(), endsAt: performance.now() + 300000 });
+  const startsAt = performance.now() + COUNTDOWN_SECONDS * 1000;
+  enterMap(name, 0, { local: true, ids: new Set(['me']), infected: new Set(), startsAt, endsAt: startsAt + 300000 });
 }
 function markInfected(ev) {
   if (!game) return;
@@ -1124,7 +1157,7 @@ function returnToLobby() {
 }
 // If you are infected, touching a healthy player with a hand tags them (the server double-checks).
 function checkTags(now) {
-  if (game.over || !game.infected.has(net.id)) return;
+  if (game.over || now < game.startsAt || !game.infected.has(net.id)) return;
   const tryTag = (id, p, r) => {
     if (p.distanceTo(r.head.position) < 0.45 || p.distanceTo(r.hl.position) < 0.3 || p.distanceTo(r.hr.position) < 0.3) {
       if (now - (game.lastTry.get(id) || 0) > 400) { game.lastTry.set(id, now); net.send({ t: 'tag', target: id }); }
@@ -1170,6 +1203,7 @@ renderer.setAnimationLoop((time) => {
   for (let i = 0; i < DUST; i++) { dustPos[i * 3 + 1] += dt * 0.03; if (dustPos[i * 3 + 1] > 3.9) dustPos[i * 3 + 1] = 0.1; }
   dustGeo.attributes.position.needsUpdate = true;
 
+  const frozen = !!game && !game.over && now < game.startsAt; // black screen: no moving, turning or tagging
   if (renderer.xr.isPresenting) {
     let anyHover = -1, anyUi = null, anyUiId = '', dotShown = false, pttHeld = false;
     for (const h of hands) {
@@ -1179,11 +1213,11 @@ renderer.setAnimationLoop((time) => {
       // Thumbsticks: left = walk (optional), right = snap turn
       if (gp && gp.axes.length >= 4) {
         const ax = gp.axes[2], ay = gp.axes[3];
-        if (STICK_WALK && h.src.handedness === 'left' && Math.hypot(ax, ay) > 0.15) {
+        if (!frozen && STICK_WALK && h.src.handedness === 'left' && Math.hypot(ax, ay) > 0.15) {
           headForward();
           rig.position.addScaledVector(_fwd, -ay * 2.5 * dt).addScaledVector(_right, ax * 2.5 * dt);
         }
-        if (h.src.handedness === 'right') {
+        if (!frozen && h.src.handedness === 'right') {
           const mode = TURN_MODES[turnIdx];
           if (mode === 'SNAP') {
             if (Math.abs(ax) > 0.7 && h.snapReady) { turnRig(ax > 0 ? -Math.PI / 6 : Math.PI / 6); h.snapReady = false; }
@@ -1211,7 +1245,7 @@ renderer.setAnimationLoop((time) => {
     }
     dot.visible = dotShown; voice.setPtt(pttHeld);
     setHover(anyHover); for (const p of uiPanels) p.setHover(p === anyUi ? anyUiId : '');
-    locomotion(dt);
+    if (frozen) holdStill(); else { lockSet = false; locomotion(dt); }
   } else {
     // desktop preview: WASD + drag to look
     voice.setPtt(!!keys.KeyV); // computer preview: hold V to talk, press M to mute
@@ -1220,7 +1254,7 @@ renderer.setAnimationLoop((time) => {
     headForward();
     const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     const s = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
-    rig.position.addScaledVector(_fwd, f * 2.5 * dt).addScaledVector(_right, s * 2.5 * dt);
+    if (!frozen) rig.position.addScaledVector(_fwd, f * 2.5 * dt).addScaledVector(_right, s * 2.5 * dt);
   }
   if (!renderer.xr.isPresenting) { // computer preview: a body-sized sphere keeps you out of walls and props
     _hw.set(rig.position.x, rig.position.y + 1.0, rig.position.z);
@@ -1232,6 +1266,8 @@ renderer.setAnimationLoop((time) => {
     const timedOut = now >= game.endsAt;
     if (exitHold > 1.2 || timedOut) { exitHold = 0; if (timedOut) sound.play('roundEnd'); returnToLobby(); }
   }
+  blackout.visible = countdownPanel.mesh.visible = frozen;
+  if (frozen) { const cs = Math.ceil((game.startsAt - now) / 1000); if (cs !== countdownSec) { countdownSec = cs; countdownPanel.redraw(); } } else countdownSec = -1;
   if (game) { checkTags(now); const hs = Math.ceil((game.endsAt - now) / 1000); if (hs !== hudSec) { hudSec = hs; hud.redraw(); } }
   voice.update(now);
   if (voice.ctx) { camera.getWorldPosition(_hp); camera.getWorldQuaternion(_hq); voice.setListener(_hp, _vf.set(0, 0, -1).applyQuaternion(_hq), _vu.set(0, 1, 0).applyQuaternion(_hq)); }
