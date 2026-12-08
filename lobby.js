@@ -20,7 +20,7 @@ const TAG_MAX_DIST = 2.5;                     // meters between the tagger's han
 // store = { nameOfToken(token), ownerOfName(name), claim(name, token), walletOf(token), saveWallet(token, wallet) }
 // options = { minPlayers, lobbyMs, gameMs, resultMs, random }
 function createLobby(store, now = () => Date.now(), options = {}) {
-  const O = { minPlayers: 2, lobbyMs: 30000, fastMs: 5000, gameMs: 300000, resultMs: 6000, random: Math.random, ...options };
+  const O = { minPlayers: 2, lobbyMs: 30000, fastMs: 5000, countdownMs: 5000, gameMs: 300000, resultMs: 6000, random: Math.random, ...options };
   const rooms = new Map();     // room code -> room
   const byToken = new Map();   // token -> connected client
   const claimLog = new Map();  // ip -> timestamps of recent name attempts
@@ -75,8 +75,10 @@ function createLobby(store, now = () => Date.now(), options = {}) {
       while (infected.size < k) infected.add(pool.splice(Math.floor(O.random() * pool.length), 1)[0]);
     }
     room.phase = 'playing'; room.countdownEnd = null;
-    room.game = { map, infected, inGame: new Set(ids), endsAt: now() + O.gameMs, startedWith: n, lastTag: new Map() };
-    broadcast(room, { t: 'start', map, infected: [...infected], players: ids, secs: Math.round(O.gameMs / 1000) });
+    // everyone starts with a black screen and cannot move or tag until startsAt; the game clock starts then
+    const startsAt = now() + O.countdownMs;
+    room.game = { map, infected, inGame: new Set(ids), startsAt, endsAt: startsAt + O.gameMs, startedWith: n, lastTag: new Map() };
+    broadcast(room, { t: 'start', map, infected: [...infected], players: ids, secs: Math.round(O.gameMs / 1000), countdown: Math.round(O.countdownMs / 1000) });
   }
   function endGame(room, reason) {
     if (room.phase !== 'playing') return;
@@ -256,6 +258,7 @@ function createLobby(store, now = () => Date.now(), options = {}) {
         if (!room || room.phase !== 'playing') return;
         const g = room.game, target = room.members.get(String(m.target));
         if (!target || target === c || !g.inGame.has(c.id) || !g.inGame.has(target.id)) return;
+        if (t < g.startsAt) return; // nobody can tag during the black-screen countdown
         if (!g.infected.has(c.id) || g.infected.has(target.id)) return;
         if (t - (g.lastTag.get(c.id) || -Infinity) < TAG_COOLDOWN_MS) return;
         if (!c.state || !target.state || tooFar(c.state, target.state)) return;
