@@ -8,7 +8,7 @@ A VR tag game in the style of Gorilla Tag, built with WebXR and three.js. It run
   - **Mirror** (left wall, just left of the computer): a working mirror that shows your gorilla body in the color you picked
   - **Release info board** (back wall, left of the message of the day): shows the release date and the latest update date. Edit `info.txt` to change them
   - **Message of the Day board** (back wall): edit `motd.txt` (first line is the date, the rest is the message)
-  - **Map voting** (right wall): 3 of the 5 maps (Forest, Caves, Monk.co, Canyon, Beach) are offered each round; point and pull the trigger to vote
+  - **Map voting** (right wall): 3 of the 6 maps (Forest, Caves, Monk.co, Canyon, Beach, Backrooms) are offered each round; point and pull the trigger to vote
 - Movement (Gorilla Tag style): touch the floor, walls or props with your hands and push off to move. Letting go keeps your momentum and gravity pulls you down. Right stick snap-turns; left-stick walking is on for testing (`STICK_WALK` in `main.js`). On a computer: WASD + drag to look, click to vote
 
 ## Run it
@@ -33,6 +33,8 @@ The game server lives in `server/` (setup steps in `server/README.md`). After it
 - **Forest** (`forest.js`): stone walls, pine trees made of cones that you can climb, and a pond you can swim in.
 - **Caves** (`caves.js`): a dark cavern lit by glowing crystals, with pillars, stalagmites and stalactites you can grab, rock ledges to climb, and an underground pool.
 - **Canyon** (`canyon.js`): a red-rock desert canyon with tall layered cliff walls, flat-topped mesas and mushroom-shaped hoodoos you can climb, a natural stone arch, rock ledges up the cliffs, cacti, and a small oasis you can swim in.
+- **Start countdown:** every game begins with a 5 second black screen. A big number counts down how long until you can see (it also says whether you are infected or healthy). During it nobody can move, turn or tag (even walking around your real room does not move you), and the server ignores tags. The 5 minute game clock starts when the screen clears. The length is `countdownMs` in `server/lobby.js` for online games and `COUNTDOWN_SECONDS` in `main.js` for practice games.
+- **Backrooms** (`backrooms.js`, `maze.js`): endless-feeling yellow hallways and rooms. Dull wallpaper with stains, worn damp mustard carpet, a low acoustic-tile ceiling with rows of harsh fluorescent lights (a few buzz and flicker, and some areas are dim), no windows or furniture, long hallways, open rooms, bare columns and awkward corners. Small blocky textures and film grain make it look like an old security camera. The layout is planned from a fixed seed, so every player gets the same maze. Maps can ask for film grain with `grain: true` in their world.
 - **Infection:** one player starts infected (red). Tag healthy players with your hands. The game ends when everyone is infected or after 5 minutes, then everyone returns to the lobby. Maps that are not built yet (Monk.co, Beach) play the Forest for now.
 - To test a game alone in a room, set `MIN_PLAYERS=1` on the server, or just vote: a majority of one starts it (a solo game is practice: nobody is infected).
 
@@ -73,3 +75,11 @@ The sound files are in the `sounds/` folder, and `sound.js` plays them.
 - `stone-step.mp3`: plays when your hand touches stone: the Forest's stone walls and blocks, and everything in the Caves and the Canyon.
 - The lobby, the shop and the Forest's trees make no step sound. Each map lists which sound each kind of surface makes in its `sounds:` line (in `forest.js`, `caves.js`, `canyon.js`).
 - Browsers only play sound after a click, so the very first sounds wait until you have clicked or put the headset on.
+
+## Loading screen
+When the game page opens, a loading screen covers it (it is in `index.html`, with the gorilla portrait in `loading.js`):
+- The real gorilla player model (head and shoulders) in green, wearing a beanie and a black band, above the pixel **GORLAS** logo.
+- A pixel bar under the logo fills with green from left to right as the game loads. It never fills faster than about 3.5 seconds, so you can see it move, and it waits near 90% until everything (all the code and the sound files) is ready.
+- Then a **PLAY** button appears. Pressing it removes the loading screen and unlocks the game's sound (browsers need a click first).
+- If something fails to load, the red error message shows on the loading screen too.
+- To change how long the bar takes at least, change `minMs` in `index.html`.
