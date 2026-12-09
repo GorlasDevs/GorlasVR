@@ -10,6 +10,7 @@ import { startPortrait } from './loading.js';
 import { buildForest } from './forest.js';
 import { buildCaves } from './caves.js';
 import { buildCanyon } from './canyon.js';
+import { buildBackrooms } from './backrooms.js';
 import { pushOutOfPoly } from './physics.js';
 import { CATALOG } from './catalog.js';
 import * as economy from './economy.js';
@@ -493,8 +494,8 @@ fetch('./info.txt?v=' + Date.now()).then((r) => (r.ok ? r.text() : Promise.rejec
   }).catch(() => {});
 
 // ---------- Station 3: Map voting (right wall) ----------
-const ALL_MAPS = ['Forest', 'Caves', 'Monk.co', 'Canyon', 'Beach'];
-const MAP_COLORS = { Forest: ['#2e7d32', '#0f3a14'], Caves: ['#6d4c41', '#2a1c17'], 'Monk.co': ['#f9a825', '#5a3b00'], Canyon: ['#d84315', '#4a1608'], Beach: ['#29b6f6', '#0b3a52'] };
+const ALL_MAPS = ['Forest', 'Caves', 'Monk.co', 'Canyon', 'Beach', 'Backrooms'];
+const MAP_COLORS = { Forest: ['#2e7d32', '#0f3a14'], Caves: ['#6d4c41', '#2a1c17'], 'Monk.co': ['#f9a825', '#5a3b00'], Canyon: ['#d84315', '#4a1608'], Beach: ['#29b6f6', '#0b3a52'], Backrooms: ['#c9b458', '#4d4118'] };
 const MAPS_PER_ROUND = 3, ROUND_SECONDS = 60; // placeholder timer; the server will drive rounds later
 
 const voteGroup = new THREE.Group(); voteGroup.position.set(ROOM.w / 2 - 0.2, 0, 0); voteGroup.rotation.y = -Math.PI / 2; scene.add(voteGroup);
@@ -580,7 +581,7 @@ function leaveRoomLocal(msg) {
   startNewRound(performance.now()); compMsg = msg;
 }
 // Each map is built far from the lobby (and from the other maps) so they never overlap.
-const MAP_BUILDERS = { Forest: () => buildForest(300, 0), Caves: () => buildCaves(600, 0), Canyon: () => buildCanyon(900, 0) };
+const MAP_BUILDERS = { Forest: () => buildForest(300, 0), Caves: () => buildCaves(600, 0), Canyon: () => buildCanyon(900, 0), Backrooms: () => buildBackrooms(1200, 0) };
 function myColorHex() { return '#' + HAND_COLORS[colorIdx][1].toString(16).padStart(6, '0').toUpperCase(); } // your color code
 function sendMyColor() { if (currentRoom) net.send({ t: 'color', hex: myColorHex() }); }
 function ensureMap(name) {
@@ -1093,6 +1094,18 @@ countdownPanel.mesh.renderOrder = 1001; countdownPanel.mesh.position.set(0, 0, -
 camera.add(countdownPanel.mesh);
 const _vf = new THREE.Vector3(), _vu = new THREE.Vector3();
 
+// Film grain: a thin layer of moving noise in front of your eyes, for maps that ask for it (world.grain), like an old security camera.
+const grainTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), d = g.createImageData(128, 128);
+  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  g.putImageData(d, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.NearestFilter; t.repeat.set(2, 2);
+  return t;
+})();
+const grain = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshBasicMaterial({ map: grainTex, transparent: true, opacity: 0.11, depthTest: false, depthWrite: false }));
+grain.renderOrder = 990; grain.position.set(0, 0, -0.62); grain.visible = false; camera.add(grain);
+
 function refreshInfectionLooks() { // infected players (and your own hands) turn red
   const me = !!game && game.infected.has(net.id);
   for (const h of hands) h.baseColor = me ? 0xd32f2f : HAND_COLORS[colorIdx][1];
@@ -1267,6 +1280,7 @@ renderer.setAnimationLoop((time) => {
     if (exitHold > 1.2 || timedOut) { exitHold = 0; if (timedOut) sound.play('roundEnd'); returnToLobby(); }
   }
   blackout.visible = countdownPanel.mesh.visible = frozen;
+  grain.visible = !!world.grain && !frozen; if (grain.visible) grainTex.offset.set(Math.random(), Math.random()); // new noise every frame
   if (frozen) { const cs = Math.ceil((game.startsAt - now) / 1000); if (cs !== countdownSec) { countdownSec = cs; countdownPanel.redraw(); } } else countdownSec = -1;
   if (game) { checkTags(now); const hs = Math.ceil((game.endsAt - now) / 1000); if (hs !== hudSec) { hudSec = hs; hud.redraw(); } }
   voice.update(now);
@@ -1276,6 +1290,7 @@ renderer.setAnimationLoop((time) => {
   updateRemotes(dt);
   updateSelfAvatar();
   shopArea.tick(dt, Date.now());
+  if (activeMap && activeMap.update) activeMap.update(dt, now); // maps can animate (the Backrooms' flickering lights)
   if (currentRoom && now - lastSend > 66) { lastSend = now; sendMyState(); }
   renderer.render(scene, camera);
 });
