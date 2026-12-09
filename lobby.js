@@ -7,7 +7,7 @@ const CATALOG = require('./catalog.json');
 
 const MAX_PLAYERS = 10;                       // per room
 const PUBLIC_ROOMS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
-const ALL_MAPS = ['Forest', 'Caves', 'Monk.co', 'Canyon', 'Beach'];
+const ALL_MAPS = ['Forest', 'Caves', 'Monk.co', 'Canyon', 'Beach', 'Backrooms'];
 const NAME_RE = /^[A-Z0-9]{3,12}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const RESERVED = new Set(['GORLAS', 'ADMIN', 'MOD', 'MODERATOR', 'OWNER', 'STAFF', 'SYSTEM', 'GUEST']);
