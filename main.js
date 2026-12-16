@@ -161,46 +161,6 @@ for (const x of [-3.8, 3.8]) {
     const col = [0x66ffcc, 0xff6688, 0xffd54f][(i + (x > 0 ? 1 : 0)) % 3];
     const b = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.3, 16), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.75 }));
     b.position.set(x - 0.8 + i * 0.8, 1.11, -5.4); scene.add(b);
-  }
-}
-
-// ---------- Containment tanks ----------
-function makeTank(x, z) {
-  const tank = new THREE.Group(); tank.position.set(x, 0, z); scene.add(tank);
-  const metal = std(0x263238, { metalness: 0.6, roughness: 0.4 });
-  tank.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.8, 0.25, 24), metal), 0, 0.125, 0));
-  tank.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.2, 24), metal), 0, 2.7, 0));
-  const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 2.4, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0xbfffee, transparent: true, opacity: 0.18, roughness: 0.05, side: THREE.DoubleSide }));
-  glass.position.y = 1.45; tank.add(glass);
-  return tank;
-}
-const tankA = makeTank(-5.0, -3.6);
-const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 2.2, 24), new THREE.MeshBasicMaterial({ color: 0x33ff99, transparent: true, opacity: 0.2, depthWrite: false }));
-liquid.position.y = 1.4; tankA.add(liquid);
-// the specimen
-const gorilla = new THREE.Group(); gorilla.position.y = 1.35; tankA.add(gorilla);
-const fur = std(0x2b2220, { roughness: 1 });
-const part = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); gorilla.add(m); return m; };
-part(new THREE.SphereGeometry(0.28, 16, 16), fur, 0, 0, 0).scale.set(1.2, 1.3, 0.9);
-part(new THREE.SphereGeometry(0.17, 16, 16), fur, 0, 0.5, 0.05);
-part(new THREE.SphereGeometry(0.08, 12, 12), std(0x6d5a4e), 0, 0.47, 0.17);
-for (const s of [-1, 1]) {
-  const arm = part(new THREE.CylinderGeometry(0.07, 0.06, 0.8, 10), fur, s * 0.42, -0.1, 0); arm.rotation.z = s * 0.25;
-  part(new THREE.SphereGeometry(0.1, 10, 10), fur, s * 0.52, -0.5, 0);
-  part(new THREE.SphereGeometry(0.06, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffee88 }), s * 0.07, 0.53, 0.19);
-}
-const tankB = makeTank(5.0, -3.6);
-const tankSign = makePanel(0.9, 0.35, 512, (g, w, h) => {
-  g.fillStyle = '#b71c1c'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.textAlign = 'center';
-  g.font = 'bold 48px sans-serif'; g.fillText('SPECIMEN 02', w / 2, 90); g.fillText('ESCAPED', w / 2, 160);
-});
-tankSign.mesh.position.set(0, 1.5, 0.67); tankB.add(tankSign.mesh);
-// bubbles
-const BUB = 40, bubPos = new Float32Array(BUB * 3);
-for (let i = 0; i < BUB; i++) { bubPos[i * 3] = (Math.random() - 0.5) * 0.9; bubPos[i * 3 + 1] = Math.random() * 2.2 + 0.3; bubPos[i * 3 + 2] = (Math.random() - 0.5) * 0.9; }
-const bubGeo = new THREE.BufferGeometry(); bubGeo.setAttribute('position', new THREE.BufferAttribute(bubPos, 3));
-const bubbles = new THREE.Points(bubGeo, new THREE.PointsMaterial({ color: 0xccffee, size: 0.035, transparent: true, opacity: 0.7 }));
-tankA.add(bubbles);
 
 // ---------- Center hologram pad ----------
 const pad = new THREE.Group(); pad.position.set(0, 0, -1); scene.add(pad);
@@ -454,7 +414,7 @@ try {
 } catch (e) { /* if the mirror cannot be made here, the frame just stays as a dark panel */ }
 
 // ---------- Station 2: Message of the Day (back wall) ----------
-let motdText = 'Welcome to Gorlas!\nTag your friends. Do not get tagged.';
+let motdText = 'Hello fellow Gorlas!\nFirst Update is out! sprry for the delay in the motd but we have: "new backrooms map, new shop, gamemodes room, and big chunky ai girlfriends';
 let motdDate = '';
 const motd = makePanel(3.2, 1.8, 1024, (g, w, h) => {
   g.fillStyle = '#1f2a1c'; g.fillRect(0, 0, w, h);
