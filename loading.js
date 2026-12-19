@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // It is drawn small and enlarged with hard pixel edges, to match the pixel look of the logo and the bar.
 // It swings its head a little while you wait, and goes away when you press PLAY.
 
-export function startPortrait({ canvas, createGorilla, updateGorilla, setGorillaColor }) {
+export function startPortrait({ canvas, createGorilla, updateGorilla, setGorillaColor, setGorillaOutfit }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true });
   renderer.setPixelRatio(1); renderer.setSize(canvas.width, canvas.height, false); renderer.setClearColor(0xffffff, 0);
 
@@ -15,32 +15,30 @@ export function startPortrait({ canvas, createGorilla, updateGorilla, setGorilla
   camera.position.set(0, -0.1, 1.45); camera.lookAt(0, -0.1, 0);
 
   const gorilla = createGorilla(new THREE.Color(0x2f7a45));
-  const away = new THREE.Vector3(0, -3, 0);                                   // arms are not shown in a portrait
-  updateGorilla(gorilla, new THREE.Vector3(0, 0, 0), Math.PI, 0, 0, away, away);
-  for (const m of [...gorilla.arms, ...gorilla.fists, ...gorilla.shoulders]) m.visible = false;
-
-  // the mascot's extras, from the drawing: a beanie, a black band across the face, big eyes and a gray muzzle
-  const mat = (color, rough = 0.8) => new THREE.MeshStandardMaterial({ color, roughness: rough });
-  const add = (geo, m, x, y, z, sx = 1, sy = 1, sz = 1) => { const mesh = new THREE.Mesh(geo, m); mesh.position.set(x, y, z); mesh.scale.set(sx, sy, sz); gorilla.head.add(mesh); return mesh; };
-  const ball = new THREE.SphereGeometry(1, 16, 12), cube = new THREE.BoxGeometry(1, 1, 1), tube = new THREE.CylinderGeometry(1, 1, 1, 20);
-  const green = mat(0x256b3a), white = mat(0xffffff, 0.4), black = mat(0x0a0a0a, 0.4), gray = mat(0x777777, 0.9);
-  add(ball, green, 0, 0.1, 0.01, 0.185, 0.13, 0.195);                         // beanie
-  add(tube, green, 0, 0.075, 0.01, 0.19, 0.04, 0.2);                          // its folded rim
-  add(cube, black, 0, 0.058, -0.158, 0.56, 0.05, 0.05);                       // the black band
-  for (const s of [-1, 1]) {
-    add(ball, white, s * 0.066, -0.01, -0.118, 0.052, 0.056, 0.05);            // eye whites
-    add(ball, black, s * 0.066, -0.012, -0.158, 0.034, 0.036, 0.03);           // pupils
-    add(ball, white, s * 0.056, 0.004, -0.186, 0.011, 0.011, 0.011);           // shine
-    add(ball, black, s * 0.032, -0.078, -0.205, 0.012, 0.014, 0.012);          // nostrils
+  const headAt = new THREE.Vector3(0, 0, 0), handL = new THREE.Vector3(-0.3, -0.5, 0.05), handR = new THREE.Vector3(0.3, -0.5, 0.05); // arms rest at its sides
+  updateGorilla(gorilla, headAt, Math.PI, 0, 0, handL, handR);
+  if (gorilla.glb) {
+    setGorillaOutfit(gorilla, ['beanie', 'sunglasses']);                         // the real player model, wearing shop items like the drawing
+  } else {
+    for (const m of [...gorilla.arms, ...gorilla.fists, ...gorilla.shoulders]) m.visible = false;
+    // the simple gorilla gets the drawing's extras: a beanie, a black band across the face, big eyes and a gray muzzle
+    const mat = (color, rough = 0.8) => new THREE.MeshStandardMaterial({ color, roughness: rough });
+    const add = (geo, m, x, y, z, sx = 1, sy = 1, sz = 1) => { const mesh = new THREE.Mesh(geo, m); mesh.position.set(x, y, z); mesh.scale.set(sx, sy, sz); gorilla.head.add(mesh); return mesh; };
+    const ball = new THREE.SphereGeometry(1, 16, 12), cube = new THREE.BoxGeometry(1, 1, 1), tube = new THREE.CylinderGeometry(1, 1, 1, 20);
+    const green = mat(0x256b3a), white = mat(0xffffff, 0.4), black = mat(0x0a0a0a, 0.4), gray = mat(0x777777, 0.9);
+    add(ball, green, 0, 0.1, 0.01, 0.185, 0.13, 0.195); add(tube, green, 0, 0.075, 0.01, 0.19, 0.04, 0.2); add(cube, black, 0, 0.058, -0.158, 0.56, 0.05, 0.05);
+    for (const s of [-1, 1]) {
+      add(ball, white, s * 0.066, -0.01, -0.118, 0.052, 0.056, 0.05); add(ball, black, s * 0.066, -0.012, -0.158, 0.034, 0.036, 0.03);
+      add(ball, white, s * 0.056, 0.004, -0.186, 0.011, 0.011, 0.011); add(ball, black, s * 0.032, -0.078, -0.205, 0.012, 0.014, 0.012);
+    }
+    add(ball, gray, 0, -0.06, -0.13, 0.1, 0.082, 0.085);
   }
-  add(ball, gray, 0, -0.06, -0.13, 0.1, 0.082, 0.085);                        // muzzle
 
   scene.add(gorilla.all);
   let running = true, frame = 0;
   function loop(t) {
     if (!running) return;
-    gorilla.root.rotation.y = Math.PI + Math.sin(t / 900) * 0.18;             // a slow head sway
-    gorilla.head.rotation.x = Math.sin(t / 1300) * 0.05;
+    updateGorilla(gorilla, headAt, Math.PI + Math.sin(t / 900) * 0.18, Math.sin(t / 1300) * 0.05, 0, handL, handR); // a slow head sway
     renderer.render(scene, camera);
     frame = requestAnimationFrame(loop);
   }
