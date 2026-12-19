@@ -63,3 +63,16 @@ export function reachableCells(N, wallE, wallS) {
   }
   return count;
 }
+
+// All cells, sorted from the farthest (by walking distance) from `from` to the nearest. The exit goes in the farthest one.
+export function cellsByDistance(N, wallE, wallS, from) {
+  const dist = Array.from({ length: N }, () => Array(N).fill(-1)), queue = [[from.x, from.y]]; dist[from.x][from.y] = 0;
+  const cells = [];
+  for (let i = 0; i < queue.length; i++) {
+    const [x, y] = queue[i]; cells.push({ x, y, dist: dist[x][y] });
+    const go = (nx, ny) => { if (dist[nx][ny] < 0) { dist[nx][ny] = dist[x][y] + 1; queue.push([nx, ny]); } };
+    if (x < N - 1 && !wallE[x][y]) go(x + 1, y); if (x > 0 && !wallE[x - 1][y]) go(x - 1, y);
+    if (y < N - 1 && !wallS[x][y]) go(x, y + 1); if (y > 0 && !wallS[x][y - 1]) go(x, y - 1);
+  }
+  return cells.sort((a, b) => b.dist - a.dist);
+}
