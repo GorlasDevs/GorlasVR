@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { makeRng, generateLayout } from './maze.js';
+import { makeRng, generateLayout, cellsByDistance } from './maze.js';
 
 // The Backrooms: endless-feeling yellow hallways and rooms. Dull wallpaper with stains, worn damp mustard carpet,
 // low acoustic-tile ceiling with rows of harsh fluorescent lights, no windows, no furniture, nobody around.
@@ -130,6 +130,37 @@ export function buildBackrooms(ox = 0, oz = 0) {
   });
   group.add(pillarMesh);
 
+  // ----- the exit: a door with a green sign, at the far end of the maze (only shown in the "find the exit" mode) -----
+  const exitGroup = new THREE.Group(); exitGroup.visible = false; group.add(exitGroup);
+  let exit = null;
+  for (const cell of cellsByDistance(N, layout.wallE, layout.wallS, { x: SPAWN.x + 1, y: SPAWN.y + 1 })) {
+    const sides = [ // which wall of this cell the door goes on, where its face is, and which way the door faces
+      { has: cell.x === N - 1 || layout.wallE[cell.x][cell.y], edge: cell.x === N - 1, dx: 1, dz: 0, rot: -Math.PI / 2 },
+      { has: cell.x === 0 || layout.wallE[cell.x - 1][cell.y], edge: cell.x === 0, dx: -1, dz: 0, rot: Math.PI / 2 },
+      { has: cell.y === N - 1 || layout.wallS[cell.x][cell.y], edge: cell.y === N - 1, dx: 0, dz: 1, rot: Math.PI },
+      { has: cell.y === 0 || layout.wallS[cell.x][cell.y - 1], edge: cell.y === 0, dx: 0, dz: -1, rot: 0 },
+    ];
+    const side = sides.find((s) => s.has); if (!side) continue;
+    const off = CELL / 2 - (side.edge ? 0 : T / 2) - 0.03, x = cx(cell.x) + side.dx * off, z = cz(cell.y) + side.dz * off;
+    const door = new THREE.Group(); door.position.set(x, 0, z); door.rotation.y = side.rot; exitGroup.add(door);
+    const glow = (c) => new THREE.MeshBasicMaterial({ color: c });                  // self-lit, so it shows even in the dim parts
+    const put = (geo, mat, px, py, pz) => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); door.add(m); return m; };
+    put(new THREE.BoxGeometry(1.3, 2.3, 0.08), glow(0x1d2b22), 0, 1.15, 0.04);      // frame
+    put(new THREE.BoxGeometry(1.1, 2.1, 0.05), glow(0x274d35), 0, 1.05, 0.08);      // the door
+    put(new THREE.BoxGeometry(0.06, 0.18, 0.06), glow(0xd8d8d8), 0.4, 1.0, 0.13);   // handle
+    const c = document.createElement('canvas'); c.width = 128; c.height = 48; const g = c.getContext('2d');
+    g.fillStyle = '#0c3b1b'; g.fillRect(0, 0, 128, 48); g.strokeStyle = '#9dffb5'; g.lineWidth = 4; g.strokeRect(3, 3, 122, 42);
+    g.fillStyle = '#b8ffc9'; g.font = 'bold 34px monospace'; g.textAlign = 'center'; g.fillText('EXIT', 64, 36);
+    const tex = new THREE.CanvasTexture(c); tex.magFilter = THREE.NearestFilter; tex.colorSpace = THREE.SRGBColorSpace;
+    put(new THREE.PlaneGeometry(0.7, 0.26), new THREE.MeshBasicMaterial({ map: tex }), 0, 2.46, 0.09);
+    const gc = document.createElement('canvas'); gc.width = gc.height = 64; const gg2 = gc.getContext('2d');
+    const rg = gg2.createRadialGradient(32, 32, 0, 32, 32, 32); rg.addColorStop(0, 'rgba(120,255,160,0.7)'); rg.addColorStop(1, 'rgba(120,255,160,0)'); gg2.fillStyle = rg; gg2.fillRect(0, 0, 64, 64);
+    const pool = put(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(gc), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), 0, 0.03, 1.3);
+    pool.rotation.x = -Math.PI / 2;                                                                // a green glow on the carpet in front of it
+    exit = { group: exitGroup, x: ox + x + side.dx * -0.9, z: oz + z + side.dz * -0.9, radius: 1.0 };  // walk up to the door to leave
+    break;
+  }
+
   const sc = { x: cx(SPAWN.x + 1), z: cz(SPAWN.y + 1) };                          // center of the starting room
   const spawns = Array.from({ length: 12 }, (_, i) => {
     const a = (i / 12) * Math.PI * 2;
@@ -146,7 +177,7 @@ export function buildBackrooms(ox = 0, oz = 0) {
     grain: true,         // film grain over the view, like an old security camera
   };
   return {
-    name: 'Backrooms', group, world, spawns, center: { x: ox + sc.x, z: oz + sc.z },
+    name: 'Backrooms', group, world, spawns, center: { x: ox + sc.x, z: oz + sc.z }, exit,
     update(dt, now) { // the buzzing, flickering lights
       for (const f of flick) {
         if (now > f.until) { f.mode = f.mode === 'on' ? 'flicker' : 'on'; f.until = now + (f.mode === 'on' ? 1500 + Math.random() * 6000 : 250 + Math.random() * 350); }
