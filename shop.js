@@ -30,7 +30,7 @@ function pebble(g, x, y, s) { // the little Shiny Pebble icon
 }
 
 export function buildShopArea(deps) {
-  const { scene, std, makePanel, uiPanels, wallMat, CATALOG, economy, getWallet, actions, getCosmetic, createGorilla, updateGorilla, setGorillaOutfit, setGorillaColor, getSkinColor } = deps;
+  const { scene, std, makePanel, uiPanels, wallMat, CATALOG, economy, getWallet, actions, getCosmetic, createGorilla, updateGorilla, setGorillaOutfit, setGorillaColor, getSkinColor, enableHole = false } = deps; // enableHole: the Gamemodes room's hole to the Backrooms (not switched on yet)
   const colliders = [];
   const root = new THREE.Group(); scene.add(root);
   const redraws = [];       // everything that needs redrawing when the wallet changes
@@ -46,14 +46,14 @@ export function buildShopArea(deps) {
   const tileUVs = (geo, sx, sy) => { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * sx, uv.getY(i) * sy); };
   const box = (f, w, h, d, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); f.g.add(m); return m; };
 
-  function wallX(f, x0, x1, z) { // a wall running along x
+  function wallX(f, x0, x1, z, mat = wallMat) { // a wall running along x
     const geo = new THREE.BoxGeometry(x1 - x0, H, WALL_T); tileUVs(geo, (x1 - x0) / 12, 1);
-    const m = new THREE.Mesh(geo, wallMat); m.position.set((x0 + x1) / 2, H / 2, z); f.g.add(m);
+    const m = new THREE.Mesh(geo, mat); m.position.set((x0 + x1) / 2, H / 2, z); f.g.add(m);
     solid(f, x0 - 0.1, 0, z - COL_T / 2, x1 + 0.1, H, z + COL_T / 2);
   }
-  function wallZ(f, z0, z1, x) { // a wall running along z
+  function wallZ(f, z0, z1, x, mat = wallMat) { // a wall running along z
     const geo = new THREE.BoxGeometry(WALL_T, H, z1 - z0); tileUVs(geo, (z1 - z0) / 12, 1);
-    const m = new THREE.Mesh(geo, wallMat); m.position.set(x, H / 2, (z0 + z1) / 2); f.g.add(m);
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, H / 2, (z0 + z1) / 2); f.g.add(m);
     solid(f, x - COL_T / 2, 0, z0 - 0.1, x + COL_T / 2, H, z1 + 0.1);
   }
 
@@ -248,19 +248,35 @@ export function buildShopArea(deps) {
   // =====================================================================
   // Wings (angled like the drawing): corridor, then a big room
   // =====================================================================
-  function wing(ox, oz, angle, floorColor) {
+  // withHole: a ragged hole in the right-hand wall, with a small dim yellow passage behind it. Walking in sends you to the Backrooms.
+  const HOLE = { z: -14, w: 1.8, h: 2.4 };
+  function wing(ox, oz, angle, floorColor, withHole = false) {
     const f = frame(ox, oz, angle);
     room(f, [[-W / 2, 0], [W / 2, 0], [W / 2, -8], [-W / 2, -8]], 0xdfe9ee);
     room(f, [[-6, -8], [6, -8], [6, -20], [-6, -20]], floorColor);
     wallZ(f, -8, 0, -W / 2); wallZ(f, -8, 0, W / 2);
     wallX(f, -6, -W / 2, -8); wallX(f, W / 2, 6, -8);
-    wallZ(f, -20, -8, -6); wallZ(f, -20, -8, 6); wallX(f, -6, 6, -20);
+    wallZ(f, -20, -8, -6); wallX(f, -6, 6, -20);
+    if (!withHole) wallZ(f, -20, -8, 6);
+    else {
+      const z0 = HOLE.z - HOLE.w / 2, z1 = HOLE.z + HOLE.w / 2;
+      wallZ(f, -20, z0, 6); wallZ(f, z1, -8, 6);                                         // the wall, with a gap in it
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(WALL_T, H - HOLE.h, HOLE.w), wallMat); lintel.position.set(6, HOLE.h + (H - HOLE.h) / 2, HOLE.z); f.g.add(lintel);
+      solid(f, 6 - COL_T / 2, HOLE.h, z0, 6 + COL_T / 2, H, z1);                         // the wall above the hole
+      const dirty = wallMat.clone(); dirty.color.set(0xe6cf7a);                           // yellow wallpaper inside
+      room(f, [[6, z0 - 0.3], [8.2, z0 - 0.3], [8.2, z1 + 0.3], [6, z1 + 0.3]], 0xcdb04a); // the passage: a small room behind the wall
+      wallX(f, 6, 8.2, z0 - 0.3, dirty); wallX(f, 6, 8.2, z1 + 0.3, dirty); wallZ(f, z0 - 0.3, z1 + 0.3, 8.2, dirty);
+      box(f, 1.0, 0.05, 0.4, new THREE.MeshBasicMaterial({ color: 0xfff1b5 }), 7.1, H - 0.03, HOLE.z); // one harsh light
+      for (const [rx, rz, rs, ry] of [[5.3, z0 - 0.5, 0.3, 0.4], [5.1, z1 + 0.6, 0.25, 1.2], [5.7, z0 + 0.1, 0.18, 2.1], [5.4, z1 - 0.2, 0.22, 0.2]]) { // rubble from the broken wall
+        const piece = box(f, rs, rs * 0.6, rs * 0.8, std(0x8a8d90), rx, rs * 0.3, rz); piece.rotation.y = ry;
+      }
+    }
     lamps(f, [[0, -3], [0, -6.5], [-3, -11], [3, -11], [-3, -16], [3, -16]]);
     return f;
   }
   const mouthR = [5 - L / 2, -21 + L / 2];
   const fShop = wing(-mouthR[0], mouthR[1], PI / 4, 0xe9dcc4);
-  const fModes = wing(mouthR[0], mouthR[1], -PI / 4, 0x59616b);
+  const fModes = wing(mouthR[0], mouthR[1], -PI / 4, 0x59616b, !!enableHole);
 
   // ----- GAMEMODES: an empty room with one sign -----
   const soon = makePanel(6, 1.4, 1024, (g, w, h) => {
@@ -315,10 +331,11 @@ export function buildShopArea(deps) {
   solid(f, -0.8, 0, -14.8, 0.8, 0.3, -13.2);
   const preview = createGorilla(getSkinColor());
   f.g.add(preview.all);
-  const _a = new THREE.Vector3(0, 1.3, -14), _b = new THREE.Vector3(-0.38, 0.72, -14.06), _c = new THREE.Vector3(0.38, 0.72, -14.06);
+  const headY = preview.glb ? 0.8 : 1.3;                                         // the rigged model has a shorter body than the simple gorilla
+  const _a = new THREE.Vector3(0, headY, -14), _b = new THREE.Vector3(-0.38, headY - 0.58, -14.06), _c = new THREE.Vector3(0.38, headY - 0.58, -14.06);
   updateGorilla(preview, _a, PI, 0, 0, _b, _c);                                  // arms hang down, facing the entrance
   const youLabel = makePanel(1.3, 0.26, 512, (g, w, h) => { g.fillStyle = '#0b1218'; g.fillRect(0, 0, w, h); g.fillStyle = '#ffd54f'; g.font = 'bold 70px sans-serif'; g.textAlign = 'center'; g.fillText('YOUR GORILLA', w / 2, h / 2 + 24); });
-  youLabel.mesh.position.set(0, 2.6, -14); youLabel.mesh.rotation.y = 0; f.g.add(youLabel.mesh);
+  youLabel.mesh.position.set(0, headY + 1.3, -14); youLabel.mesh.rotation.y = 0; f.g.add(youLabel.mesh);
   // ...and a big Shiny Pebbles balance on the far wall
   const bank = makePanel(3.6, 0.85, 1024, (g, w, h) => {
     const wal = getWallet(), s = String(wal.pebbles);
@@ -346,5 +363,10 @@ export function buildShopArea(deps) {
     if (sec !== lastSecond) { lastSecond = sec; atmPanel.redraw(); } // keeps the "next reward in..." countdown fresh
   }
   refresh();
-  return { colliders, refresh, tick };
+  // is a point (a player's head) at the far end of the passage behind the hole in the Gamemodes room?
+  function inHole(x, y, z) {
+    const dx = x - fModes.ox, dz = z - fModes.oz, lx = dx * fModes.cos - dz * fModes.sin, lz = dx * fModes.sin + dz * fModes.cos;
+    return lx > 7.3 && lx < 8.2 && Math.abs(lz - HOLE.z) < HOLE.w / 2 + 0.3 && y < 3.2;
+  }
+  return { colliders, refresh, tick, inHole };
 }
