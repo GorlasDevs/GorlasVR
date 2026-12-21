@@ -4,19 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gorlas</title>
+<link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="icon-64.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="Gorlas">
+<meta property="og:image" content="icon-512.png">
+<meta name="twitter:card" content="summary">
 <style>
   html, body { margin: 0; height: 100%; background: #0a0e13; overflow: hidden; font-family: sans-serif; }
   /* ---- loading screen ---- */
-  #loading { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 2000; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4vh; transition: opacity 0.5s; }
+  #loading { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 2000; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4vh; transition: opacity 0.5s; }
   #loading.hide { opacity: 0; pointer-events: none; }
   #loading canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
-  #portrait { width: min(38vh, 70vw); height: min(38vh, 70vw); }
+  #loadimg { width: min(38vh, 70vw); height: min(38vh, 70vw); }
   #logo { width: min(46vh, 76vw); height: auto; }
   #bar { width: min(64vh, 88vw); height: auto; }
   #play { visibility: hidden; margin-top: 1.2vh; border: 0; cursor: pointer; font: bold 30px monospace; letter-spacing: 6px; padding: 12px 54px; color: #0b2a00; background: #6dff00;
     clip-path: polygon(0 6px, 6px 6px, 6px 0, calc(100% - 6px) 0, calc(100% - 6px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 6px), 0 calc(100% - 6px)); }
   #play:hover { background: #9dff4d; }
-  #loadmsg { position: absolute; bottom: 12px; left: 12px; right: 12px; text-align: center; color: #b00020; font: 14px monospace; }
+  #loadmsg { position: absolute; bottom: 12px; left: 12px; right: 12px; text-align: center; color: #ff6e6e; font: 14px monospace; }
   #info { position: fixed; top: 10px; left: 10px; right: 10px; color: #9fe8c0; font-size: 13px; z-index: 5; pointer-events: none; text-shadow: 0 0 4px #000; }
 </style>
 <script>
@@ -56,7 +64,7 @@
 <button id="micbtn" style="position:fixed;top:10px;right:10px;z-index:6;padding:8px 12px;border-radius:8px;border:1px solid #44ffaa;background:#10202a;color:#9fe8c0;font-size:13px;cursor:pointer">Microphone</button>
 <div id="info">Quest: Enter VR. Push off the floor and walls with your hands to move. Right stick turns, trigger votes.<br>Computer preview: WASD to move, drag to look, click a map to vote.</div>
 <div id="loading">
-  <canvas id="portrait" width="128" height="128"></canvas>
+  <img id="loadimg" src="images/gorlas.png" alt="Gorlas">
   <canvas id="logo"></canvas>
   <canvas id="bar"></canvas>
   <button id="play">PLAY</button>
