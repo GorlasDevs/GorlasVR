@@ -1003,7 +1003,9 @@ function updateSelfAvatar() {
 const loadingScreen = window.gorlasLoading || null;
 let portrait = null;
 if (loadingScreen) {
-  try { portrait = startPortrait({ canvas: document.getElementById('portrait'), createGorilla, updateGorilla, setGorillaColor, setGorillaOutfit }); } catch (e) { /* no portrait: the loading screen still works */ }
+  // The loading screen now shows a picture (images/gorlas.png). The 3D portrait only starts if the page still has a #portrait canvas.
+  const portraitCanvas = document.getElementById('portrait');
+  if (portraitCanvas) { try { portrait = startPortrait({ canvas: portraitCanvas, createGorilla, updateGorilla, setGorillaColor, setGorillaOutfit }); } catch (e) { /* no portrait: the loading screen still works */ } }
   loadingScreen.set(0.55);
 }
 
